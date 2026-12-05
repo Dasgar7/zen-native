@@ -62,6 +62,8 @@ function ZenApp({ session }: { session: Session }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
+  const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  useEffect(() => { const t = setTimeout(() => inputRef.current?.focus(), 450); return () => clearTimeout(t); }, []);
   const [mode, setMode] = useState<ChatMode>('fast');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -131,6 +133,7 @@ function ZenApp({ session }: { session: Session }) {
     tap(); stopStream(); stopSpeaking();
     setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
     if (openRef.current) setDrawer(false);
+    setTimeout(() => inputRef.current?.focus(), 300);
   }, [setDrawer, stopStream, stopSpeaking]);
 
   const threadActions = useCallback((t: Thread) => {
@@ -380,6 +383,7 @@ function ZenApp({ session }: { session: Session }) {
             <View style={styles.composerWrap}>
               <GlassSurface style={styles.composer} glassStyle={styles.composerGlass}>
                 <TextInput
+                  ref={inputRef}
                   value={draft}
                   onChangeText={setDraft}
                   placeholder="Ask Zen"
