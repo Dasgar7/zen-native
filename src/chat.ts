@@ -1,0 +1,120 @@
+import { fetch as expoFetch } from 'expo/fetch';
+import { API_BASE } from './config';
+
+export type Source = { url: string; title?: string };
+export type Step = { id: string; kind: 'search' | 'page'; status: string; query?: string; url?: string; title?: string };
+export type ChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  sources: Source[];
+  steps: Step[];
+  model?: string;
+  upgrade?: boolean;
+  error?: boolean;
+};
+
+export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+/** Convert stored UI message parts (from the database) into a native chat message. */
+export function fromParts(id: string, role: string, parts: unknown): ChatMessage {
+  const list = Array.isArray(parts) ? (parts as Array<Record<string, any>>) : [];
+  const msg: ChatMessage = { id, role: role === 'user' ? 'user' : 'assistant', text: '', sources: [], steps: [] };
+  for (const p of list) {
+    if (p?.type === 'text' && typeof p.text === 'string') msg.text += (msg.text ? '\n\n' : '') + p.text;
+    else if (p?.type === 'source-url' && typeof p.url === 'string') msg.sources.push({ url: p.url, title: p.title });
+    else if (p?.type === 'data-research-step' && p.data) msg.steps.push(p.data as Step);
+    else if (p?.type === 'data-model' && p.data?.model) msg.model = String(p.data.model);
+    else if (p?.type === 'data-upgrade') msg.upgrade = true;
+  }
+  return msg;
+}
+
+type Handlers = {
+  onText: (delta: string) => void;
+  onSource: (s: Source) => void;
+  onStep: (s: Step) => void;
+  onUpgrade: () => void;
+};
+
+/** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
+export async function streamChat(opts: {
+  token: string;
+  threadId: string;
+  mode: 'instant' | 'think';
+  history: ChatMessage[];
+  signal: AbortSignal;
+} & Handlers) {
+  const messages = opts.history
+    .filter(m => m.text.trim() && !m.error)
+    .map(m => ({ id: m.id, role: m.role, parts: [{ type: 'text', text: m.text }] }));
+  const res = await expoFetch(`${API_BASE}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${opts.token}` },
+    body: JSON.stringify({ messages, threadId: opts.threadId, mode: opts.mode }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    let message = `Zen couldn’t answer (error ${res.status}).`;
+    try { const j = await res.json(); if (j?.error) message = j.error; } catch { /* ignore */ }
+    throw new Error(message);
+  }
+  if (!res.body) throw new Error('Zen returned an empty response.');
+  const reader = res.body.getReader();
+  const decoder = makeDecoder();
+  let buffer = '';
+  const handle = (line: string) => {
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let ev: Record<string, any>;
+    try { ev = JSON.parse(payload); } catch { return; }
+    switch (ev.type) {
+      case 'text-delta': if (typeof ev.delta === 'string') opts.onText(ev.delta); break;
+      case 'source-url': if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title }); break;
+      case 'data-research-step': if (ev.data) opts.onStep(ev.data as Step); break;
+      case 'data-upgrade': opts.onUpgrade(); break;
+      case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
+    }
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, idx).replace(/\r$/, '');
+      buffer = buffer.slice(idx + 1);
+      handle(line);
+    }
+  }
+  if (buffer) handle(buffer);
+}
+
+export function domainOf(url: string) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
+}
+export const faviconOf = (url: string) => `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(domainOf(url))}`;
+
+/** Streaming UTF-8 decoder; uses TextDecoder when available, otherwise a small fallback. */
+function makeDecoder(): { decode: (b?: Uint8Array, o?: { stream?: boolean }) => string } {
+  if (typeof (globalThis as any).TextDecoder === 'function') return new (globalThis as any).TextDecoder();
+  let rest: number[] = [];
+  return {
+    decode(bytes?: Uint8Array) {
+      const b = [...rest, ...(bytes ? Array.from(bytes) : [])];
+      let out = ''; let i = 0;
+      while (i < b.length) {
+        const c = b[i];
+        const len = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        if (i + len > b.length) break;
+        let cp = len === 1 ? c : c & (0xff >> (len + 1));
+        for (let k = 1; k < len; k++) cp = (cp << 6) | (b[i + k] & 0x3f);
+        out += String.fromCodePoint(cp);
+        i += len;
+      }
+      rest = b.slice(i);
+      return out;
+    },
+  };
+}

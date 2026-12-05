@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Zen",
+    "slug": "zen-native",
+    "scheme": "zen",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0B0B0B",
+    "ios": {
+      "bundleIdentifier": "ai.zen.app",
+      "supportsTablet": true,
+      "buildNumber": "1",
+      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+    },
+    "android": {
+      "package": "ai.zen.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0B0B0B",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "plugins": [
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 140, "resizeMode": "contain", "backgroundColor": "#0B0B0B" }]
+    ],
+    "extra": {
+      "apiBaseUrl": "https://zen-ai-chatbot-drab.vercel.app",
+      "supabaseUrl": "https://c--4fb3e1d8-433d-4912-a4b2-7ebe5dd544af-prod.lovable.cloud",
+      "supabaseKey": "sb_publishable_pl2ETBV3G8E0W1PPJrjROA_BRxS-Mq6"
+    }
+  }
+}

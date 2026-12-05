@@ -1,0 +1,504 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
+  Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
+  type NativeScrollEvent, type NativeSyntheticEvent,
+} from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+import * as Clipboard from 'expo-clipboard';
+import * as Speech from 'expo-speech';
+import { SymbolView } from 'expo-symbols';
+import type { Session } from '@supabase/supabase-js';
+import { GlassCircleButton, GlassIconButton, GlassMenu, GlassSurface, ModeMenu, PlusMenu, SendButton, type ChatMode } from './NativeControls';
+import { supabase, type Thread } from './src/supabase';
+import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { Markdown } from './src/Markdown';
+import { AuthScreen } from './src/AuthScreen';
+import { ACCENT, API_BASE } from './src/config';
+
+const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
+
+function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; glyph: string; size?: number; color?: string }) {
+  if (Platform.OS === 'ios') return <SymbolView name={name as any} size={size} tintColor={color} />;
+  return <Text style={{ color, fontSize: size - 2, width: size + 2, textAlign: 'center' }}>{glyph}</Text>;
+}
+
+function greeting(name: string) {
+  const h = new Date().getHours();
+  const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  return name ? `${part}, ${name}` : part;
+}
+
+export default function App() {
+  return <SafeAreaProvider><Root /></SafeAreaProvider>;
+}
+
+function Root() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true); }).catch(() => setReady(true));
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+  if (!ready) return <View style={styles.boot}><StatusBar barStyle="light-content" /><Image source={require('./assets/logo.png')} style={{ width: 56, height: 56 }} /></View>;
+  return <>
+    <StatusBar barStyle="light-content" />
+    {session ? <ZenApp key={session.user.id} session={session} /> : <AuthScreen />}
+  </>;
+}
+
+function ZenApp({ session }: { session: Session }) {
+  const insets = useSafeAreaInsets();
+  const meta = (session.user.user_metadata || {}) as Record<string, any>;
+  const fullName: string = meta.full_name || meta.name || session.user.email?.split('@')[0] || 'You';
+  const firstName = String(fullName).split(' ')[0];
+  const avatarUrl: string | undefined = meta.avatar_url || meta.picture;
+
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingThread, setLoadingThread] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [mode, setMode] = useState<ChatMode>('fast');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [search, setSearch] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [sourcesFor, setSourcesFor] = useState<Source[] | null>(null);
+  const listRef = useRef<FlatList<ChatMessage>>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadThreads = useCallback(async () => {
+    const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
+      .order('is_pinned', { ascending: false }).order('updated_at', { ascending: false });
+    if (!error && data) setThreads(data as Thread[]);
+  }, []);
+  useEffect(() => { loadThreads(); }, [loadThreads]);
+
+  // ---- Swipeable sidebar (content slides right, drawer underneath) ----
+  const { width: screenW } = useWindowDimensions();
+  const drawerW = Math.round(Math.min(screenW * 0.82, 360));
+  const drawerX = useRef(new Animated.Value(0)).current;
+  const openRef = useRef(false);
+  const dragStart = useRef(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const setDrawer = useCallback((open: boolean, velocity = 0) => {
+    if (open !== openRef.current) tap();
+    openRef.current = open;
+    setDrawerOpen(open);
+    if (open) { Keyboard.dismiss(); loadThreads(); } else { setSearching(false); setSearch(''); }
+    Animated.spring(drawerX, { toValue: open ? drawerW : 0, velocity, useNativeDriver: true, damping: 30, stiffness: 280, mass: 0.9, overshootClamping: true }).start();
+  }, [drawerW, drawerX, loadThreads]);
+  const pan = useMemo(() => {
+    const finish = (dx: number, vx: number) => {
+      const pos = clamp(dragStart.current + dx, 0, drawerW);
+      setDrawer(vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2, vx);
+    };
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, g) => {
+        if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
+        return openRef.current ? g.dx < 0 : g.dx > 0;
+      },
+      onPanResponderGrant: () => { drawerX.stopAnimation(v => { dragStart.current = v; }); },
+      onPanResponderMove: (_, g) => { drawerX.setValue(clamp(dragStart.current + g.dx, 0, drawerW)); },
+      onPanResponderRelease: (_, g) => finish(g.dx, g.vx),
+      onPanResponderTerminate: (_, g) => finish(g.dx, g.vx),
+      onPanResponderTerminationRequest: () => false,
+    });
+  }, [drawerW, drawerX, setDrawer]);
+
+  const stopStream = useCallback(() => { abortRef.current?.abort(); abortRef.current = null; }, []);
+  const stopSpeaking = useCallback(() => { Speech.stop().catch(() => undefined); setSpeakingId(null); }, []);
+
+  const openThread = useCallback(async (id: string) => {
+    stopStream(); stopSpeaking();
+    setDrawer(false);
+    if (id === currentId) return;
+    setCurrentId(id); setMessages([]); setDraft(''); setStatus(''); setLoadingThread(true);
+    const { data, error } = await supabase.from('messages').select('message_id,role,parts').eq('thread_id', id).order('created_at');
+    setLoadingThread(false);
+    if (error) { Alert.alert('Couldn’t open chat', error.message); return; }
+    setMessages((data || []).map((r: any) => fromParts(r.message_id, r.role, r.parts)));
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+  }, [currentId, setDrawer, stopStream, stopSpeaking]);
+
+  const newChat = useCallback(() => {
+    tap(); stopStream(); stopSpeaking();
+    setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
+    if (openRef.current) setDrawer(false);
+  }, [setDrawer, stopStream, stopSpeaking]);
+
+  const threadActions = useCallback((t: Thread) => {
+    tap();
+    Alert.alert(t.title || 'Chat', undefined, [
+      { text: t.is_pinned ? 'Unpin' : 'Pin', onPress: async () => { await supabase.from('threads').update({ is_pinned: !t.is_pinned }).eq('id', t.id); loadThreads(); } },
+      { text: 'Delete', style: 'destructive', onPress: () => Alert.alert('Delete chat?', `“${t.title}” will be deleted everywhere you use Zen.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: async () => {
+          const { error } = await supabase.from('threads').delete().eq('id', t.id);
+          if (error) { Alert.alert('Couldn’t delete chat', error.message); return; }
+          if (t.id === currentId) newChat();
+          loadThreads();
+        } },
+      ]) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [currentId, loadThreads, newChat]);
+
+  const send = useCallback(async (override?: string) => {
+    const text = (override ?? draft).trim();
+    if (!text || busy) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    stopSpeaking();
+    setDraft('');
+    const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
+    const assistantId = newId();
+    const history = [...messages, userMsg];
+    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
+    setBusy(true); setStatus(mode === 'thinking' ? 'Thinking' : 'Working');
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+
+    const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => m.id === assistantId ? fn(m) : m));
+    let pending = '';
+    const flush = () => { if (pending) { const chunk = pending; pending = ''; patch(m => ({ ...m, text: m.text + chunk })); } };
+    const timer = setInterval(flush, 60);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let threadId = currentId;
+    try {
+      if (!threadId) {
+        const { data, error } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
+        if (error || !data) throw new Error(error?.message || 'Couldn’t start a new chat.');
+        threadId = data.id as string;
+        setCurrentId(threadId);
+      }
+      const { data: s } = await supabase.auth.getSession();
+      const token = s.session?.access_token;
+      if (!token) throw new Error('Please sign in again.');
+      await streamChat({
+        token, threadId: threadId!, mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        onText: d => { pending += d; setStatus(''); },
+        onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
+        onStep: step => {
+          setStatus(step.kind === 'search' ? `Searching “${step.query || 'the web'}”` : `Reading ${domainOf(step.url || '')}`);
+          patch(m => ({ ...m, steps: [...m.steps.filter(x => x.id !== step.id), step] }));
+        },
+        onUpgrade: () => patch(m => ({ ...m, upgrade: true })),
+      });
+      flush();
+    } catch (err: any) {
+      flush();
+      if (!controller.signal.aborted && err?.name !== 'AbortError') {
+        patch(m => ({ ...m, error: true, text: m.text || (err instanceof Error ? err.message : 'Something went wrong. Please try again.') }));
+      }
+    } finally {
+      clearInterval(timer);
+      flush();
+      setMessages(list => list.filter(m => !(m.id === assistantId && !m.text.trim())));
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(false); setStatus('');
+      loadThreads();
+      setTimeout(loadThreads, 2500);
+    }
+  }, [draft, busy, messages, mode, currentId, session.user.id, loadThreads, stopSpeaking]);
+
+  const speak = useCallback((m: ChatMessage) => {
+    tap();
+    if (speakingId === m.id) { stopSpeaking(); return; }
+    Speech.stop().catch(() => undefined);
+    const clean = m.text.replace(/```[\s\S]*?```/g, ' code block ').replace(/[#*`>_]/g, '');
+    setSpeakingId(m.id);
+    Speech.speak(clean, { rate: 1.0, onDone: () => setSpeakingId(null), onStopped: () => setSpeakingId(null), onError: () => setSpeakingId(null) });
+  }, [speakingId, stopSpeaking]);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    setAtBottom(contentSize.height - contentOffset.y - layoutMeasurement.height < 120);
+  };
+
+  const signOut = () => Alert.alert('Sign out of Zen?', undefined, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Sign out', style: 'destructive', onPress: () => { stopStream(); supabase.auth.signOut(); } },
+  ]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return threads.filter(t => !q || (t.title || '').toLowerCase().includes(q));
+  }, [threads, search]);
+  const current = threads.find(t => t.id === currentId);
+
+  const drawerShift = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [-drawerW * 0.25, 0], extrapolate: 'clamp' });
+  const drawerFade = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0.4, 1], extrapolate: 'clamp' });
+  const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 0.45], extrapolate: 'clamp' });
+  const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+
+  const renderMessage = ({ item }: { item: ChatMessage }) => {
+    if (item.role === 'user') {
+      return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
+    }
+    const streaming = busy && item.id === lastAssistant?.id;
+    if (!item.text && streaming) {
+      return <View style={styles.thinkingRow}><ActivityIndicator size="small" color={ACCENT} /><Text style={styles.thinkingText}>{status || 'Thinking'}</Text></View>;
+    }
+    return (
+      <View style={styles.assistantBlock}>
+        <Markdown text={item.text} color={item.error ? '#FF8A8A' : '#F4F4F5'} />
+        {item.upgrade ? (
+          <Pressable style={styles.upgradeBtn} onPress={() => Linking.openURL(`${API_BASE}/settings`).catch(() => undefined)}>
+            <Text style={styles.upgradeText}>Upgrade</Text>
+          </Pressable>
+        ) : null}
+        {!streaming && !item.error ? (
+          <View style={styles.actions}>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { Clipboard.setStringAsync(item.text).catch(() => undefined); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} accessibilityLabel="Copy">
+              <Icon name="doc.on.doc" glyph="⧉" size={17} color="#A1A1AA" />
+            </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => speak(item)} accessibilityLabel={speakingId === item.id ? 'Stop reading' : 'Read aloud'}>
+              <Icon name={speakingId === item.id ? 'stop.circle' : 'speaker.wave.2'} glyph={speakingId === item.id ? '■' : '🔈'} size={17} color={speakingId === item.id ? ACCENT : '#A1A1AA'} />
+            </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { tap(); Share.share({ message: item.text }).catch(() => undefined); }} accessibilityLabel="Share">
+              <Icon name="square.and.arrow.up" glyph="⇪" size={17} color="#A1A1AA" />
+            </Pressable>
+            {item.sources.length ? (
+              <Pressable style={styles.sourcesPill} onPress={() => { tap(); setSourcesFor(item.sources); }} accessibilityLabel="Sources">
+                <View style={{ flexDirection: 'row' }}>
+                  {item.sources.slice(0, 3).map((s, i) => <Image key={s.url} source={{ uri: faviconOf(s.url) }} style={[styles.favStack, { marginLeft: i ? -6 : 0 }]} />)}
+                </View>
+                <Text style={styles.sourcesText}>Sources</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.root} {...pan.panHandlers}>
+      {/* Sidebar */}
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, opacity: drawerFade, transform: [{ translateX: drawerShift }] }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
+        <View style={styles.drawerHeader}>
+          {searching ? (
+            <View style={styles.searchField}>
+              <Icon name="magnifyingglass" glyph="⌕" size={17} color="#A1A1AA" />
+              <TextInput autoFocus value={search} onChangeText={setSearch} placeholder="Search chats" placeholderTextColor="#71717A" style={styles.searchInput} keyboardAppearance="dark" returnKeyType="search" />
+              <Pressable onPress={() => { setSearching(false); setSearch(''); }} hitSlop={10} accessibilityLabel="Close search"><Icon name="xmark.circle.fill" glyph="✕" size={18} color="#71717A" /></Pressable>
+            </View>
+          ) : (
+            <>
+              <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={styles.drawerTitle}>Zen</Text></View>
+              <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} onPress={() => setSearching(true)} />
+            </>
+          )}
+        </View>
+        <Pressable onPress={newChat} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]}>
+          <Icon name="square.and.pencil" glyph="✎" size={19} color="#F4F4F5" />
+          <Text style={styles.drawerNewText}>New chat</Text>
+        </Pressable>
+        <Text style={styles.drawerSection}>Chats</Text>
+        <FlatList
+          data={filtered}
+          keyExtractor={t => t.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={styles.drawerList}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={<Text style={styles.drawerEmpty}>{search ? 'No chats match your search.' : 'Your chats will appear here.'}</Text>}
+          renderItem={({ item }) => (
+            <Pressable onPress={() => openThread(item.id)} onLongPress={() => threadActions(item)} delayLongPress={350} style={({ pressed }) => [styles.chatRow, item.id === currentId && styles.chatRowActive, pressed && styles.chatRowPressed]}>
+              {item.is_pinned ? <Icon name="pin.fill" glyph="📌" size={14} color="#A1A1AA" /> : null}
+              <Text style={styles.chatRowText} numberOfLines={1}>{item.title || 'New chat'}</Text>
+            </Pressable>
+          )}
+        />
+        <Pressable onPress={signOut} style={({ pressed }) => [styles.profileRow, pressed && styles.chatRowPressed]} accessibilityLabel="Account">
+          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback]}><Text style={styles.avatarLetter}>{firstName.slice(0, 1).toUpperCase()}</Text></View>}
+          <View style={{ flex: 1 }}>
+            <Text style={styles.profileName} numberOfLines={1}>{fullName}</Text>
+            <Text style={styles.profileEmail} numberOfLines={1}>{session.user.email}</Text>
+          </View>
+          <Icon name="rectangle.portrait.and.arrow.right" glyph="⎋" size={17} color="#8E8E93" />
+        </Pressable>
+      </Animated.View>
+
+      {/* Main */}
+      <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
+        <SafeAreaView style={styles.safe}>
+          <View style={styles.header}>
+            <GlassCircleButton systemImage="line.3.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)} />
+            <View style={{ flex: 1 }} />
+            <GlassSurface style={styles.headerPill} glassStyle={styles.headerPillGlass}>
+              <GlassIconButton plain systemImage="square.and.pencil" label="New chat" onPress={newChat} fallback={{ style: styles.headerAction, glyph: '✎', glyphStyle: styles.headerGlyph }} />
+              <GlassMenu plain items={[
+                { label: 'New chat', systemImage: 'square.and.pencil', onPress: newChat },
+                ...(current ? [
+                  { label: current.is_pinned ? 'Unpin chat' : 'Pin chat', systemImage: 'pin', onPress: async () => { await supabase.from('threads').update({ is_pinned: !current.is_pinned }).eq('id', current.id); loadThreads(); } },
+                  { label: 'Delete chat', systemImage: 'trash', destructive: true, onPress: () => threadActions(current) },
+                ] : []),
+                { label: 'Sign out', systemImage: 'rectangle.portrait.and.arrow.right', onPress: signOut },
+              ]} fallback={{ style: styles.headerAction, glyph: '•••', glyphStyle: styles.headerGlyph, onPress: signOut }} />
+            </GlassSurface>
+          </View>
+
+          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
+            {messages.length === 0 ? (
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+                {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
+                  <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
+                  <Text style={styles.heroTitle}>{greeting(firstName)}</Text>
+                  <Text style={styles.heroSub}>What’s on your mind?</Text>
+                </>}
+              </ScrollView>
+            ) : (
+              <View style={{ flex: 1 }}>
+                <FlatList
+                  ref={listRef}
+                  data={messages}
+                  keyExtractor={m => m.id}
+                  renderItem={renderMessage}
+                  contentContainerStyle={styles.messageList}
+                  keyboardDismissMode="interactive"
+                  keyboardShouldPersistTaps="handled"
+                  onScroll={onScroll}
+                  scrollEventThrottle={32}
+                  onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
+                />
+                {!atBottom ? (
+                  <View style={styles.scrollDownWrap} pointerEvents="box-none">
+                    <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
+                  </View>
+                ) : null}
+              </View>
+            )}
+
+            {/* Message bar, pinned to the bottom */}
+            <View style={styles.composerWrap}>
+              <GlassSurface style={styles.composer} glassStyle={styles.composerGlass}>
+                <TextInput
+                  value={draft}
+                  onChangeText={setDraft}
+                  placeholder="Ask Zen"
+                  placeholderTextColor="#8E8E93"
+                  multiline
+                  maxLength={20000}
+                  style={styles.input}
+                  keyboardAppearance="dark"
+                  accessibilityLabel="Message Zen"
+                />
+                <View style={styles.composerRow}>
+                  <PlusMenu mode={mode} onChange={setMode} />
+                  <ModeMenu mode={mode} onChange={setMode} fallback={{ style: styles.modePill, textStyle: styles.modeText }} />
+                  <View style={{ flex: 1 }} />
+                  <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={40} />
+                </View>
+              </GlassSurface>
+            </View>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+        <Animated.View pointerEvents={drawerOpen ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
+        </Animated.View>
+      </Animated.View>
+
+      {/* Sources sheet */}
+      <Modal visible={!!sourcesFor} animationType="slide" presentationStyle="pageSheet" transparent={Platform.OS !== 'ios'} onRequestClose={() => setSourcesFor(null)}>
+        <View style={styles.sheet}>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>Sources</Text>
+            <Pressable onPress={() => setSourcesFor(null)} hitSlop={10} accessibilityLabel="Close"><Icon name="xmark.circle.fill" glyph="✕" size={26} color="#5A5A60" /></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+            {(sourcesFor || []).map(s => (
+              <Pressable key={s.url} onPress={() => Linking.openURL(s.url).catch(() => undefined)} style={({ pressed }) => [styles.sourceRow, pressed && { opacity: 0.7 }]}>
+                <Image source={{ uri: faviconOf(s.url) }} style={styles.sourceFav} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sourceDomain} numberOfLines={1}>{domainOf(s.url)}</Text>
+                  <Text style={styles.sourceTitle} numberOfLines={2}>{s.title || s.url}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  boot: { flex: 1, backgroundColor: '#0B0B0B', alignItems: 'center', justifyContent: 'center' },
+  root: { flex: 1, backgroundColor: '#0B0B0B' },
+  main: { flex: 1, backgroundColor: '#0B0B0B', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
+  safe: { flex: 1 },
+  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' },
+
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 10 },
+  headerPill: { flexDirection: 'row', alignItems: 'center', height: 48, borderRadius: 24, paddingHorizontal: 6, gap: 2, backgroundColor: '#1C1C1F', borderWidth: StyleSheet.hairlineWidth, borderColor: '#36363B' },
+  headerPillGlass: { backgroundColor: 'transparent', borderWidth: 0 },
+  headerAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  headerGlyph: { color: '#F4F4F5', fontSize: 18, fontWeight: '600' },
+
+  welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
+  heroLogo: { width: 54, height: 54, marginBottom: 18 },
+  heroTitle: { color: '#F4F4F5', fontSize: 30, fontWeight: '600', textAlign: 'center', letterSpacing: -0.4 },
+  heroSub: { color: '#8E8E93', fontSize: 17, marginTop: 8, textAlign: 'center' },
+
+  messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
+  userRow: { alignItems: 'flex-end', marginVertical: 10 },
+  userBubble: { maxWidth: '82%', backgroundColor: '#262629', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
+  userText: { color: '#F4F4F5', fontSize: 17, lineHeight: 24 },
+  assistantBlock: { marginTop: 6, marginBottom: 14 },
+  thinkingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14 },
+  thinkingText: { color: '#A1A1AA', fontSize: 15 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  action: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17 },
+  sourcesPill: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 6, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: '#1C1C1F' },
+  favStack: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#1C1C1F' },
+  sourcesText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },
+  upgradeBtn: { alignSelf: 'flex-start', backgroundColor: ACCENT, borderRadius: 18, paddingHorizontal: 18, height: 36, justifyContent: 'center', marginBottom: 10 },
+  upgradeText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
+  scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
+
+  composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
+  composer: { borderRadius: 28, backgroundColor: '#1C1C1F', borderWidth: StyleSheet.hairlineWidth, borderColor: '#36363B', paddingTop: 12, paddingBottom: 8, paddingHorizontal: 8 },
+  composerGlass: { backgroundColor: 'transparent', borderWidth: 0 },
+  input: { color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 150, minHeight: 26, paddingHorizontal: 10, paddingTop: 0, paddingBottom: 6 },
+  composerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
+  modePill: { height: 34, borderRadius: 17, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#2A2A2E' },
+  modeText: { color: '#F4F4F5', fontSize: 14, fontWeight: '600' },
+
+  drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
+  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 },
+  drawerBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  drawerLogo: { width: 30, height: 30 },
+  drawerTitle: { color: '#F4F4F5', fontSize: 22, fontWeight: '700' },
+  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, borderRadius: 22, backgroundColor: '#1C1C1F', paddingHorizontal: 14 },
+  searchInput: { flex: 1, color: '#F4F4F5', fontSize: 16 },
+  drawerNew: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 12, borderRadius: 14 },
+  drawerNewText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
+  drawerSection: { color: '#71717A', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 4, paddingHorizontal: 12 },
+  drawerList: { paddingBottom: 20 },
+  drawerEmpty: { color: '#71717A', fontSize: 15, paddingHorizontal: 12, paddingTop: 10 },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 12, borderRadius: 14 },
+  chatRowActive: { backgroundColor: '#1C1C1F' },
+  chatRowPressed: { backgroundColor: '#232326' },
+  chatRowText: { flex: 1, color: '#E4E4E7', fontSize: 16 },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#26262A' },
+  avatar: { width: 36, height: 36, borderRadius: 18 },
+  avatarFallback: { backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  avatarLetter: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
+  profileName: { color: '#F4F4F5', fontSize: 15, fontWeight: '600' },
+  profileEmail: { color: '#8E8E93', fontSize: 13 },
+
+  sheet: { flex: 1, backgroundColor: '#141416', paddingHorizontal: 18, paddingTop: 18, marginTop: Platform.OS === 'ios' ? 0 : 80, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sheetTitle: { color: '#F4F4F5', fontSize: 20, fontWeight: '700' },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#26262A' },
+  sourceFav: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#FFFFFF' },
+  sourceDomain: { color: '#8E8E93', fontSize: 13 },
+  sourceTitle: { color: '#F4F4F5', fontSize: 15, marginTop: 2 },
+});

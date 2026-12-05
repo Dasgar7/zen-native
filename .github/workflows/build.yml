@@ -1,0 +1,113 @@
+name: Zen Native Builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - run: npm install --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - run: cp android/app/build/outputs/apk/release/app-release.apk Zen.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Zen-APK, path: Zen.apk, if-no-files-found: error, retention-days: 14 }
+
+  ios:
+    name: iOS unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm install --no-audit --no-fund
+      - run: npx expo prebuild --platform ios --no-install
+      - run: npx pod-install
+      - name: Build unsigned app
+        run: xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -30
+      - name: Package IPA
+        run: |
+          mkdir -p ipa/Payload
+          cp -R build/Build/Products/Release-iphoneos/Zen.app ipa/Payload/Zen.app
+          cd ipa && zip -qr ../Zen.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: Zen-IPA, path: Zen.ipa, if-no-files-found: error, retention-days: 14 }
+
+  ios-simulator-test:
+    name: iOS simulator smoke test (iPhone 17 Pro)
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm install --no-audit --no-fund
+      - run: npx expo prebuild --platform ios --no-install
+      - run: npx pod-install
+      - name: Build for simulator
+        run: xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath simbuild CODE_SIGNING_ALLOWED=NO build | tail -20
+      - name: Launch and screenshot
+        timeout-minutes: 12
+        run: |
+          t() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+          mkdir -p shots
+          t 60 xcrun simctl list devices available > shots/devices.txt
+          UDID=$(grep -E "iPhone 17 Pro \(" shots/devices.txt | head -1 | grep -oE "[0-9A-F-]{36}" || true)
+          [ -z "$UDID" ] && UDID=$(grep -E "iPhone" shots/devices.txt | tail -1 | grep -oE "[0-9A-F-]{36}" || true)
+          t 240 xcrun simctl boot "$UDID" || true
+          t 300 xcrun simctl bootstatus "$UDID" -b || true
+          t 30 xcrun simctl ui "$UDID" appearance dark || true
+          t 120 xcrun simctl install "$UDID" simbuild/Build/Products/Release-iphonesimulator/Zen.app
+          t 60 xcrun simctl launch "$UDID" ai.zen.app
+          sleep 10; t 30 xcrun simctl io "$UDID" screenshot shots/01-launch.png || true
+          sleep 15; t 30 xcrun simctl io "$UDID" screenshot shots/02-later.png || true
+          if t 30 xcrun simctl spawn "$UDID" launchctl list | grep -q "ai.zen.app"; then echo "APP_ALIVE=yes" | tee shots/result.txt; else echo "APP_ALIVE=no" | tee shots/result.txt; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: Zen-Simulator-Test, path: shots, retention-days: 14 }
+
+  publish:
+    name: Publish to builds branch
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out }
+      - name: Commit builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=${GITHUB_SHA::7}
+          git init -q pub && cd pub
+          git config user.name "zen-builds"; git config user.email "builds@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin builds; then git checkout -q -b builds FETCH_HEAD; else git checkout -q --orphan builds; fi
+          cp ../out/Zen-IPA/Zen.ipa "Zen-$SHA.ipa"
+          cp ../out/Zen-APK/Zen.apk "Zen-$SHA.apk"
+          git add . && git commit -qm "Builds for $SHA" && git push -q origin builds
