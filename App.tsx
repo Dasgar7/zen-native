@@ -330,7 +330,7 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header}>
-            <GlassCircleButton systemImage="line.3.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)} />
+            <GlassCircleButton systemImage="line.2.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)} />
             <View style={{ flex: 1 }} />
             <GlassSurface style={styles.headerPill} glassStyle={styles.headerPillGlass}>
               <GlassIconButton plain systemImage="square.and.pencil" label="New chat" onPress={newChat} fallback={{ style: styles.headerAction, glyph: '✎', glyphStyle: styles.headerGlyph }} />
