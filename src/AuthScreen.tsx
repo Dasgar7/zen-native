@@ -29,7 +29,10 @@ export function AuthScreen() {
       } else {
         const { data, error: err } = await supabase.auth.signUp({ email: e, password, options: { data: { full_name: name.trim() || undefined, name: name.trim() || undefined } } });
         if (err) throw err;
-        if (!data.session) setNotice('Check your email to confirm your account, then sign in.');
+        if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+          setMode('signin');
+          setError('This email already has a Zen account (you signed in with Google on the web). Open Zen on the web, go to Settings → Set password, then sign in here with that password.');
+        } else if (!data.session) setNotice('Check your email to confirm your account, then sign in.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
