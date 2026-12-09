@@ -1,8 +1,9 @@
-/** The auth API: Google, phone via Telegram, and session tokens. */
+/** The auth API: Google, phone via our Telegram bot, and session tokens. */
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Env } from './env.js';
 import { PhoneCodeService, RateLimitedError } from './codes.js';
-import { CodeDeliveryError, createCodeSender, type CodeSender } from './telegram.js';
+import { CodeDeliveryError, TelegramGatewaySender, type CodeSender } from './telegram.js';
+import { BotHandler, shareNumberKeyboard, type BotApi, type BotLogger } from './bot.js';
 import { InvalidPhoneError, normalizeE164, toE164 } from './phone.js';
 import { UserStore, type UserRecord } from './store.js';
 import { signSession, verifySession } from './token.js';
@@ -12,9 +13,13 @@ import { ensureSupabaseUser } from './supabase.js';
 export type BuildOptions = {
   env: Env;
   sender?: CodeSender;
+  /** The bot transport. Tests pass a fake; production passes a real one when a token is set. */
+  bot?: BotApi;
+  /** Share the service with the polling loop in index.ts. */
+  codes?: PhoneCodeService;
   store?: UserStore;
   now?: () => number;
-  log?: { info: (msg: string) => void; warn: (msg: string) => void; error: (msg: string) => void };
+  log?: BotLogger;
 };
 
 type PublicUser = {
@@ -55,15 +60,24 @@ const stringField = (body: Record<string, unknown>, name: string): string => {
 
 export function buildApp(options: BuildOptions): FastifyInstance {
   const { env } = options;
-  const sender = options.sender ?? createCodeSender(env);
+  const sender = options.sender ?? (env.telegramMode === 'gateway' && env.telegramGatewayToken
+    ? new TelegramGatewaySender(env.telegramGatewayToken)
+    : undefined);
   const store = options.store ?? new UserStore(env.dataDir);
-  const codes = new PhoneCodeService(sender, env.sessionSecret, sender.kind === 'dev', options.now);
+  const codes = options.codes ?? new PhoneCodeService({
+    mode: env.telegramMode,
+    botUsername: env.telegramBotUsername,
+    secret: env.sessionSecret,
+    now: options.now,
+    sender,
+  });
   const app = Fastify({ logger: false, bodyLimit: 16 * 1024 });
-  const log = options.log ?? {
+  const log: BotLogger = options.log ?? {
     info: (m: string) => console.log(m),
     warn: (m: string) => console.warn(m),
     error: (m: string) => console.error(m),
   };
+  const botHandler = options.bot ? new BotHandler(options.bot, codes, log) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
     if (!env.corsOrigins.length) return;
@@ -109,8 +123,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const existing = await store.byPhone(phone);
     if (existing) return store.touch(existing);
     const supabaseId = await ensureSupabaseUser(env, { phone }, log.warn);
-    const created = await store.create({ id: supabaseId ?? undefined, providers: ['phone'], phone });
-    return created;
+    return store.create({ id: supabaseId ?? undefined, providers: ['phone'], phone });
   };
 
   const resolveGoogleUser = async (identity: { sub: string; email?: string; name?: string; picture?: string }): Promise<UserRecord> => {
@@ -144,9 +157,19 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     return claims;
   };
 
+  /** Test and local helper: feed one bot update through the real handler. */
+  app.post('/bot/update', async (request, reply) => {
+    if (!botHandler) throw new ApiError(503, 'bot_disabled', 'The bot is not running.');
+    const body = objectBody(request);
+    await botHandler.handle(body as never);
+    return reply.send({ ok: true });
+  });
+
   app.get('/health', async () => ({
     ok: true,
-    telegramMode: sender.kind,
+    telegramMode: env.telegramMode,
+    botUsername: env.telegramBotUsername,
+    keypad: shareNumberKeyboard().keyboard.length,
     googleConfigured: hasGoogleConfig(env.googleClientIds),
     supabaseConfigured: Boolean(env.supabaseUrl && env.supabaseServiceRoleKey && env.supabaseJwtSecret),
   }));
@@ -157,16 +180,25 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const rawNumber = typeof body.phone === 'string' ? body.phone : stringField(body, 'phone');
     const phone = rawNumber.startsWith('+') && !countryCode ? normalizeE164(rawNumber) : toE164(countryCode, rawNumber);
     const result = await codes.start(phone);
-    log.info(`Sent a code to ${result.phone} (${sender.kind}).`);
+    log.info(`Started a phone sign in for ${result.phone} (${env.telegramMode}).`);
     return reply.send(result);
+  });
+
+  app.get('/auth/phone/status/:token', async (request, reply) => {
+    const { token } = request.params as { token: string };
+    return reply.send({ status: codes.status(token) });
   });
 
   app.post('/auth/phone/verify', async (request, reply) => {
     const body = objectBody(request);
-    const requestId = stringField(body, 'requestId');
+    // The app sends the number; the old request id still works.
+    const subject = typeof body.phone === 'string' && body.phone.trim()
+      ? normalizeE164(body.phone)
+      : stringField(body, 'requestId');
     const code = stringField(body, 'code');
     if (!/^\d{4,8}$/.test(code)) throw bad('code_invalid', 'Enter the 6-digit code.');
-    const result = await codes.verify(requestId, code);
+
+    const result = codes.verify(subject, code);
     switch (result.status) {
       case 'ok': {
         if (!result.phone) throw bad('code_not_found', 'That code is no longer valid. Send a new one.');
