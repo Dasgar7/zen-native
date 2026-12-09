@@ -2,7 +2,10 @@
   "expo": {
     "name": "Zen",
     "slug": "zen-native",
-    "scheme": ["zen", "ai.zen.app"],
+    "scheme": [
+      "zen",
+      "ai.zen.app"
+    ],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -36,8 +39,15 @@
         {
           "action": "VIEW",
           "autoVerify": false,
-          "data": [{ "scheme": "zen" }],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "data": [
+            {
+              "scheme": "zen"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
       ]
     },
@@ -55,7 +65,8 @@
         }
       ],
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-localization"
     ],
     "extra": {
       "googleIosClientId": "75133538810-raii1rfleh5ff1j3nnipia9jagilrvke.apps.googleusercontent.com",

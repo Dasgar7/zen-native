@@ -6,8 +6,14 @@ declare const process: { env: Record<string, string | undefined> };
 
 const env = (name: string) => (process.env[name] || '').trim();
 
-// Without a value the app talks to the local auth server (server/ on this machine).
-export const API_BASE = (env('EXPO_PUBLIC_API_BASE_URL') || 'http://localhost:8787').replace(/\/+$/, '');
+/**
+ * Base URL of the auth server, for example https://zen-auth-r6tc.onrender.com.
+ * There is no default host: set EXPO_PUBLIC_API_BASE_URL for every build.
+ * An empty value makes the app show a clear error instead of calling a wrong host.
+ */
+export const API_BASE = env('EXPO_PUBLIC_API_BASE_URL').replace(/\/+$/, '');
+
+export const API_CONFIGURED = API_BASE.length > 0;
 
 // The Zen Google Cloud project clients. Public IDs, not secrets.
 const DEFAULT_WEB_CLIENT_ID = '75133538810-2rdh6tt8vum224jc2pdop7qerrjj3qo8.apps.googleusercontent.com';

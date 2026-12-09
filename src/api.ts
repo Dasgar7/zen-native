@@ -1,5 +1,5 @@
 /** HTTP client for the Zen auth server. */
-import { API_BASE } from './env';
+import { API_BASE, API_CONFIGURED } from './env';
 
 export type SessionUser = {
   id: string;
@@ -45,6 +45,9 @@ export class ApiError extends Error {
 type ErrorBody = { error?: { code?: string; message?: string; retryAfterSeconds?: number } };
 
 async function request<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<T> {
+  if (!API_CONFIGURED) {
+    throw new ApiError('config', 'The app has no server address. Set EXPO_PUBLIC_API_BASE_URL and rebuild.', 0);
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   let res: Response;
