@@ -1,6 +1,7 @@
 /** Reads and checks the server environment. Throws on missing required values. */
 
-export type Mode = 'gateway' | 'dev';
+/** How codes reach the user: our own bot, Telegram Gateway, or the log only. */
+export type Mode = 'bot' | 'gateway' | 'dev';
 
 export type Env = {
   port: number;
@@ -8,8 +9,10 @@ export type Env = {
   sessionSecret: string;
   sessionTtlDays: number;
   googleClientIds: string[];
-  telegramToken: string;
   telegramMode: Mode;
+  telegramBotToken: string;
+  telegramBotUsername: string;
+  telegramGatewayToken: string;
   dataDir: string;
   supabaseUrl?: string;
   supabaseServiceRoleKey?: string;
@@ -21,14 +24,20 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
   const read = (name: string) => (source[name] || '').trim();
   const readList = (name: string) => read(name).split(',').map(s => s.trim()).filter(Boolean);
 
-  const token = read('TELEGRAM_GATEWAY_TOKEN');
-  const requestedMode = (read('TELEGRAM_GATEWAY_MODE').toLowerCase() || (token ? 'gateway' : 'dev')) as Mode;
+  const botToken = read('TELEGRAM_BOT_TOKEN');
+  const gatewayToken = read('TELEGRAM_GATEWAY_TOKEN');
+  const requested = read('TELEGRAM_MODE').toLowerCase();
   const isProduction = read('NODE_ENV') === 'production';
-  // An empty token means dev mode (the code is only written to the log). In production
-  // that is an error: codes must not be written to production logs.
-  const telegramMode: Mode = token ? (requestedMode === 'dev' && !isProduction ? 'dev' : 'gateway') : 'dev';
+
+  // TELEGRAM_MODE=bot|gateway chooses the transport. Without the matching token
+  // the server falls back to dev mode, which only prints codes to the log.
+  let telegramMode: Mode;
+  if (requested === 'gateway') telegramMode = gatewayToken ? 'gateway' : 'dev';
+  else if (requested === 'dev') telegramMode = 'dev';
+  else telegramMode = botToken ? 'bot' : 'dev';
+
   if (isProduction && telegramMode === 'dev') {
-    throw new Error('TELEGRAM_GATEWAY_TOKEN is required in production (TELEGRAM_GATEWAY_MODE=gateway).');
+    throw new Error('TELEGRAM_MODE is dev in production. Set TELEGRAM_BOT_TOKEN (bot) or TELEGRAM_GATEWAY_TOKEN (gateway).');
   }
 
   const sessionSecret = read('SESSION_SECRET') || read('SUPABASE_JWT_SECRET');
@@ -40,8 +49,10 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
     sessionSecret,
     sessionTtlDays: Number(read('SESSION_TTL_DAYS') || 30),
     googleClientIds: readList('GOOGLE_CLIENT_IDS'),
-    telegramToken: token,
     telegramMode,
+    telegramBotToken: botToken,
+    telegramBotUsername: (read('TELEGRAM_BOT_USERNAME') || 'ZenVerifyBot').replace(/^@/, ''),
+    telegramGatewayToken: gatewayToken,
     dataDir: read('DATA_DIR') || './data',
     supabaseUrl: read('SUPABASE_URL') || undefined,
     supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,
