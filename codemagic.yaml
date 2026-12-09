@@ -1,0 +1,40 @@
+workflows:
+  ios-unsigned:
+    name: iOS unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      node: 22
+      xcode: latest
+      vars:
+        BUNDLE_ID: ai.zen.app
+    scripts:
+      - name: Install dependencies
+        script: npm install --no-audit --no-fund
+      - name: Generate iOS project
+        script: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        script: cd ios && pod install
+      - name: Build unsigned app
+        script: |
+          set -e
+          xcodebuild \
+            -workspace ios/Zen.xcworkspace \
+            -scheme Zen \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -archivePath build/Zen.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            archive
+      - name: Pack unsigned IPA
+        script: |
+          set -e
+          mkdir -p ipa/Payload
+          cp -R build/Zen.xcarchive/Products/Applications/Zen.app ipa/Payload/Zen.app
+          cd ipa && zip -qry ../Zen-unsigned.ipa Payload
+    artifacts:
+      - Zen-unsigned.ipa

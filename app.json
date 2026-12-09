@@ -2,7 +2,7 @@
   "expo": {
     "name": "Zen",
     "slug": "zen-native",
-    "scheme": "zen",
+    "scheme": ["zen", "ai.zen.app"],
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -12,7 +12,17 @@
       "bundleIdentifier": "ai.zen.app",
       "supportsTablet": true,
       "buildNumber": "1",
-      "infoPlist": { "ITSAppUsesNonExemptEncryption": false }
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "zen",
+              "com.googleusercontent.apps.REPLACE_WITH_IOS_CLIENT_ID"
+            ]
+          }
+        ]
+      }
     },
     "android": {
       "package": "ai.zen.app",
@@ -21,10 +31,28 @@
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": false,
+          "data": [{ "scheme": "zen" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
     "plugins": [
-      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 140, "resizeMode": "contain", "backgroundColor": "#0B0B0B" }]
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 140,
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0B0B"
+        }
+      ],
+      "expo-secure-store",
+      "expo-web-browser"
     ],
     "extra": {
       "apiBaseUrl": "https://zen-ai-chatbot-drab.vercel.app",
