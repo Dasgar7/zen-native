@@ -16,14 +16,20 @@ export type Session = {
   user: SessionUser;
 };
 
+/** What POST /auth/phone/start answers. The app opens verifyLink in Telegram. */
 export type StartResult = {
-  requestId: string;
+  token: string;
   phone: string;
-  expiresAt: string;
+  verifyLink: string;
+  /** Seconds the link and the pending record stay valid. */
+  expiresIn: number;
   resendAfterSeconds: number;
   codeLength: number;
+  /** Only in server dev mode. */
   devCode?: string;
 };
+
+export type LinkStatus = 'waiting' | 'code_sent' | 'number_mismatch' | 'expired';
 
 export class ApiError extends Error {
   constructor(
@@ -38,15 +44,15 @@ export class ApiError extends Error {
 
 type ErrorBody = { error?: { code?: string; message?: string; retryAfterSeconds?: number } };
 
-async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
+async function request<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
+      ...(body ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
     });
   } catch {
@@ -69,11 +75,17 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
   return json;
 }
 
+const post = <T>(path: string, body: Record<string, unknown>) => request<T>('POST', path, body);
+
 export const startPhoneSignIn = (countryCode: string, phone: string) =>
   post<StartResult>('/auth/phone/start', { countryCode, phone });
 
-export const verifyPhoneCode = (requestId: string, code: string) =>
-  post<Session>('/auth/phone/verify', { requestId, code });
+/** Poll target while the user is in Telegram. */
+export const phoneSignInStatus = (token: string) =>
+  request<{ status: LinkStatus }>('GET', `/auth/phone/status/${encodeURIComponent(token)}`);
+
+export const verifyPhoneCode = (phone: string, code: string) =>
+  post<Session>('/auth/phone/verify', { phone, code });
 
 export const signInWithGoogleIdToken = (idToken: string) =>
   post<Session>('/auth/google', { idToken });
