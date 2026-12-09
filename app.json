@@ -18,7 +18,7 @@
           {
             "CFBundleURLSchemes": [
               "zen",
-              "com.googleusercontent.apps.REPLACE_WITH_IOS_CLIENT_ID"
+              "com.googleusercontent.apps.75133538810-raii1rfleh5ff1j3nnipia9jagilrvke"
             ]
           }
         ]
@@ -55,6 +55,8 @@
       "expo-web-browser"
     ],
     "extra": {
+      "googleIosClientId": "75133538810-raii1rfleh5ff1j3nnipia9jagilrvke.apps.googleusercontent.com",
+      "googleWebClientId": "75133538810-2rdh6tt8vum224jc2pdop7qerrjj3qo8.apps.googleusercontent.com",
       "apiBaseUrl": "https://zen-ai-chatbot-drab.vercel.app",
       "supabaseUrl": "https://c--4fb3e1d8-433d-4912-a4b2-7ebe5dd544af-prod.lovable.cloud",
       "supabaseKey": "sb_publishable_pl2ETBV3G8E0W1PPJrjROA_BRxS-Mq6"
