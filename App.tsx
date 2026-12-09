@@ -9,12 +9,13 @@ import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
-import type { Session } from '@supabase/supabase-js';
 import { GlassCircleButton, GlassIconButton, GlassMenu, GlassSurface, ModeMenu, PlusMenu, SendButton, type ChatMode } from './NativeControls';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
 import { Markdown } from './src/Markdown';
 import { AuthScreen } from './src/AuthScreen';
+import { AuthProvider, useAuth } from './src/auth';
+import type { Session } from './src/api';
 import { ACCENT, API_BASE } from './src/config';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
@@ -32,18 +33,12 @@ function greeting(name: string) {
 }
 
 export default function App() {
-  return <SafeAreaProvider><Root /></SafeAreaProvider>;
+  return <SafeAreaProvider><AuthProvider><Root /></AuthProvider></SafeAreaProvider>;
 }
 
 function Root() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true); }).catch(() => setReady(true));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
-  }, []);
-  if (!ready) return <View style={styles.boot}><StatusBar barStyle="light-content" /><Image source={require('./assets/logo.png')} style={{ width: 56, height: 56 }} /></View>;
+  const { status, session } = useAuth();
+  if (status === 'loading') return <View style={styles.boot}><StatusBar barStyle="light-content" /><Image source={require('./assets/logo.png')} style={{ width: 56, height: 56 }} /></View>;
   return <>
     <StatusBar barStyle="light-content" />
     {session ? <ZenApp key={session.user.id} session={session} /> : <AuthScreen />}
@@ -52,10 +47,12 @@ function Root() {
 
 function ZenApp({ session }: { session: Session }) {
   const insets = useSafeAreaInsets();
-  const meta = (session.user.user_metadata || {}) as Record<string, any>;
-  const fullName: string = meta.full_name || meta.name || session.user.email?.split('@')[0] || 'You';
-  const firstName = String(fullName).split(' ')[0];
-  const avatarUrl: string | undefined = meta.avatar_url || meta.picture;
+  const { signOut: endSession } = useAuth();
+  const nameParts = (session.user.name || '').trim();
+  const fullName: string = nameParts || session.user.email?.split('@')[0] || session.user.phone || 'You';
+  const firstName = nameParts ? nameParts.split(' ')[0] : '';
+  const avatarLetter = (nameParts || session.user.email || 'Zen').slice(0, 1).toUpperCase();
+  const avatarUrl: string | undefined = session.user.avatarUrl;
 
   const [threads, setThreads] = useState<Thread[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -180,8 +177,7 @@ function ZenApp({ session }: { session: Session }) {
         threadId = data.id as string;
         setCurrentId(threadId);
       }
-      const { data: s } = await supabase.auth.getSession();
-      const token = s.session?.access_token;
+      const token = session.token;
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
         token, threadId: threadId!, mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
@@ -226,7 +222,7 @@ function ZenApp({ session }: { session: Session }) {
 
   const signOut = () => Alert.alert('Sign out of Zen?', undefined, [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Sign out', style: 'destructive', onPress: () => { stopStream(); supabase.auth.signOut(); } },
+    { text: 'Sign out', style: 'destructive', onPress: () => { stopStream(); endSession().catch(() => undefined); } },
   ]);
 
   const filtered = useMemo(() => {
@@ -320,10 +316,10 @@ function ZenApp({ session }: { session: Session }) {
           )}
         />
         <Pressable onPress={signOut} style={({ pressed }) => [styles.profileRow, pressed && styles.chatRowPressed]} accessibilityLabel="Account">
-          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback]}><Text style={styles.avatarLetter}>{firstName.slice(0, 1).toUpperCase()}</Text></View>}
+          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback]}><Text style={styles.avatarLetter}>{avatarLetter}</Text></View>}
           <View style={{ flex: 1 }}>
             <Text style={styles.profileName} numberOfLines={1}>{fullName}</Text>
-            <Text style={styles.profileEmail} numberOfLines={1}>{session.user.email}</Text>
+            <Text style={styles.profileEmail} numberOfLines={1}>{session.user.phone || session.user.email || 'Signed in'}</Text>
           </View>
           <Icon name="rectangle.portrait.and.arrow.right" glyph="⎋" size={17} color="#8E8E93" />
         </Pressable>
