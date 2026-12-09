@@ -5,13 +5,26 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SymbolView } from 'expo-symbols';
 import * as Haptics from 'expo-haptics';
+import { getLocales } from 'expo-localization';
 import { ApiError, phoneSignInStatus, startPhoneSignIn, verifyPhoneCode, type LinkStatus, type StartResult } from './api';
 import { useAuth } from './auth';
-import { COUNTRIES, type Country } from './countries';
+import { countryByIso, FALLBACK_COUNTRY, searchCountries, type Country } from './countries';
 
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 
 const POLL_MS = 2000;
+
+/** Fixed row height, so the list can scroll without measuring. */
+const ROW_HEIGHT = 50;
+
+/** The device region picks the starting country. */
+function deviceCountry(): Country {
+  try {
+    return countryByIso(getLocales()[0]?.regionCode) || FALLBACK_COUNTRY;
+  } catch {
+    return FALLBACK_COUNTRY;
+  }
+}
 
 function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; android: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={ios as never} size={size} tintColor={color} />;
@@ -28,7 +41,7 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
   const { commit } = useAuth();
 
   const [step, setStep] = useState<'number' | 'link' | 'code'>('number');
-  const [country, setCountry] = useState<Country>(COUNTRIES[0] as Country);
+  const [country, setCountry] = useState<Country>(deviceCountry);
   const [number, setNumber] = useState('');
   const [pending, setPending] = useState<StartResult | null>(null);
   const [codeSentAt, setCodeSentAt] = useState(0);
@@ -73,7 +86,7 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const result = await startPhoneSignIn(country.code, number);
+      const result = await startPhoneSignIn(country.dial, number);
       setPending(result);
       setCode('');
       setCodeSentAt(0);
@@ -86,7 +99,7 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
     } finally {
       setBusy(false);
     }
-  }, [busy, country.code, number]);
+  }, [busy, country.dial, number]);
 
   /** Poll the server every 2 s while the user is in Telegram. */
   useEffect(() => {
@@ -191,10 +204,7 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
     else changeNumber();
   };
 
-  const filtered = COUNTRIES.filter(c => {
-    const q = search.trim().toLowerCase();
-    return !q || c.name.toLowerCase().includes(q) || c.code.startsWith(q.replace('+', ''));
-  });
+  const filtered = searchCountries(search);
 
   return (
     <View style={styles.root}>
@@ -214,14 +224,14 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
               <View style={styles.field}>
                 <Pressable onPress={() => { tap(); setPicker(true); }} style={styles.country} accessibilityRole="button" accessibilityLabel="Choose country code">
                   <Text style={styles.flag}>{country.flag}</Text>
-                  <Text style={styles.countryCode}>+{country.code}</Text>
+                  <Text style={styles.countryCode}>+{country.dial}</Text>
                   <Glyph ios="chevron.down" android="▾" size={13} color="#8E8E93" />
                 </Pressable>
                 <View style={styles.divider} />
                 <TextInput
                   value={number}
                   onChangeText={t => setNumber(t.replace(/[^\d]/g, ''))}
-                  placeholder="Phone number"
+                  placeholder={country.example}
                   placeholderTextColor="#6E6E73"
                   style={styles.numberInput}
                   keyboardType="phone-pad"
@@ -363,7 +373,7 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
             <TextInput
               value={search}
               onChangeText={setSearch}
-              placeholder="Search country"
+              placeholder="Search name or code"
               placeholderTextColor="#6E6E73"
               style={styles.search}
               keyboardAppearance="dark"
@@ -371,9 +381,15 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
             />
             <FlatList
               data={filtered}
-              keyExtractor={c => `${c.name}-${c.code}`}
+              keyExtractor={c => c.iso}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               style={{ maxHeight: 380 }}
+              initialNumToRender={14}
+              maxToRenderPerBatch={14}
+              windowSize={9}
+              removeClippedSubviews
+              getItemLayout={(_, index) => ({ length: ROW_HEIGHT, offset: ROW_HEIGHT * index, index })}
               renderItem={({ item }) => (
                 <Pressable
                   onPress={() => {
@@ -383,10 +399,13 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
                     setPicker(false);
                   }}
                   style={({ pressed }) => [styles.countryRow, pressed && styles.countryRowPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.name}, plus ${item.dial}`}
                 >
                   <Text style={styles.flag}>{item.flag}</Text>
-                  <Text style={styles.countryName}>{item.name}</Text>
-                  <Text style={styles.countryCode}>+{item.code}</Text>
+                  <Text style={styles.countryName} numberOfLines={1}>{item.name}</Text>
+                  <Text style={styles.countryCode}>+{item.dial}</Text>
+                  {item.iso === country.iso ? <Glyph ios="checkmark" android="✓" size={15} color="#00B33C" /> : null}
                 </Pressable>
               )}
               ListEmptyComponent={<Text style={styles.empty}>No country matches that search.</Text>}
@@ -433,7 +452,7 @@ const styles = StyleSheet.create({
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   sheetTitle: { color: '#F4F4F5', fontSize: 20, fontWeight: '700' },
   search: { height: 44, borderRadius: 14, backgroundColor: '#1C1C1F', color: '#F4F4F5', paddingHorizontal: 14, fontSize: 16, marginBottom: 8 },
-  countryRow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 50, paddingHorizontal: 6, borderRadius: 12 },
+  countryRow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: ROW_HEIGHT, paddingHorizontal: 6, borderRadius: 12 },
   countryRowPressed: { backgroundColor: '#232326' },
   countryName: { flex: 1, color: '#E4E4E7', fontSize: 16 },
   empty: { color: '#71717A', fontSize: 15, paddingVertical: 18, textAlign: 'center' },
