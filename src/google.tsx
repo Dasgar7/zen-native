@@ -5,6 +5,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as Haptics from 'expo-haptics';
 import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID } from './env';
 import { ApiError, signInWithGoogleIdToken, type Session } from './api';
+import { GoogleMark } from './GoogleMark';
 
 /** Google needs one client ID per platform. Without it the button must not crash the screen. */
 export const googleConfigured =
@@ -35,9 +36,7 @@ export function GoogleButtonView({ busy, onPress, disabled }: { busy?: boolean; 
         <ActivityIndicator color="#0B0B0B" />
       ) : (
         <>
-          <View style={styles.googleMark}>
-            <Text style={styles.googleGlyph}>G</Text>
-          </View>
+          <GoogleMark size={20} />
           <Text style={styles.googleText}>Continue with Google</Text>
         </>
       )}
@@ -94,8 +93,6 @@ function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session
 
 const styles = StyleSheet.create({
   google: { height: 56, borderRadius: 28, backgroundColor: '#F4F4F5', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 },
-  googleMark: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: StyleSheet.hairlineWidth, borderColor: '#DADCE0', alignItems: 'center', justifyContent: 'center' },
-  googleGlyph: { color: '#4285F4', fontSize: 15, fontWeight: '800', marginTop: -1 },
   googleText: { color: '#0B0B0B', fontSize: 17, fontWeight: '600' },
   pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
   disabled: { opacity: 0.6 },
