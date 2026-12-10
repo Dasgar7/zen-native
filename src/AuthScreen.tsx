@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Image, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Image, Linking, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
@@ -20,11 +20,16 @@ export function AuthScreen() {
   const { commit } = useAuth();
   const [phoneFlow, setPhoneFlow] = useState(false);
   const [error, setError] = useState('');
+  // The sign in screen fades in once the session check is done.
+  const fade = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(fade, { toValue: 1, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [fade]);
 
   if (phoneFlow) return <PhoneAuth onCancel={() => setPhoneFlow(false)} />;
 
   return (
-    <View style={styles.root}>
+    <Animated.View style={[styles.root, { opacity: fade }]}>
       <StatusBar barStyle="light-content" />
       <ScrollView
         contentContainerStyle={[styles.wrap, { paddingTop: insets.top + 56, paddingBottom: insets.bottom + 20 }]}
@@ -63,12 +68,12 @@ export function AuthScreen() {
           <Text style={styles.termsLink} onPress={() => Linking.openURL(`${API_BASE}/privacy`).catch(() => undefined)}>Privacy Policy</Text>.
         </Text>
       </ScrollView>
-    </View>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#0B0B0B' },
+  root: { flex: 1, backgroundColor: '#000000' },
   wrap: { flexGrow: 1, paddingHorizontal: 24 },
   brand: { alignItems: 'center' },
   logo: { width: 76, height: 76 },

@@ -10,7 +10,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B0B0B",
+    "backgroundColor": "#000000",
     "ios": {
       "bundleIdentifier": "ai.zen.app",
       "supportsTablet": true,
@@ -61,7 +61,7 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 140,
           "resizeMode": "contain",
-          "backgroundColor": "#0B0B0B"
+          "backgroundColor": "#000000"
         }
       ],
       "expo-secure-store",
