@@ -171,6 +171,37 @@ test('a matching contact sends the code in the chat', async () => {
   assert.deepEqual(h.bot.last()?.keyboard, { remove_keyboard: true });
 });
 
+test('a number shared without a + still matches', async () => {
+  const h = await harness();
+  const started = await startLink(h);
+  await h.handler.handle(startUpdate(started.token));
+  await h.handler.handle(contactUpdate('14155550123'));
+
+  const status = await h.app.inject({ method: 'GET', url: `/auth/phone/status/${started.token}` });
+  assert.equal((status.json() as { status: string }).status, 'code_sent');
+  assert.match(h.bot.last()?.text || '', /Your Zen code is \d{6}/);
+});
+
+test('a number shared with spaces or dashes still matches', async () => {
+  const h = await harness();
+  const started = await startLink(h);
+  await h.handler.handle(startUpdate(started.token));
+  await h.handler.handle(contactUpdate('+1 (415) 555-0123'));
+
+  const status = await h.app.inject({ method: 'GET', url: `/auth/phone/status/${started.token}` });
+  assert.equal((status.json() as { status: string }).status, 'code_sent');
+});
+
+test('a different number shared without a + still mismatches', async () => {
+  const h = await harness();
+  const started = await startLink(h);
+  await h.handler.handle(startUpdate(started.token));
+  await h.handler.handle(contactUpdate('14155559999'));
+
+  const status = await h.app.inject({ method: 'GET', url: `/auth/phone/status/${started.token}` });
+  assert.equal((status.json() as { status: string }).status, 'number_mismatch');
+});
+
 test('a number shared as 00... also matches', async () => {
   const h = await harness();
   const started = await startLink(h);
