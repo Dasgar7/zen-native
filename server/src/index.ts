@@ -48,7 +48,7 @@ app.listen({ port: env.port, host: '0.0.0.0' })
       } else {
         // A webhook is set, so Telegram delivers updates to POST /bot/update.
         // getUpdates would fail with a conflict, so polling stays off.
-        await setBotWebhook(env.telegramBotToken, env.telegramWebhookUrl!, log);
+        await setBotWebhook(env.telegramBotToken, env.telegramWebhookUrl!, env.telegramWebhookSecret || '', log);
         console.log(`Bot updates arrive at the webhook ${env.telegramWebhookUrl}. Long polling is off.`);
       }
     }
