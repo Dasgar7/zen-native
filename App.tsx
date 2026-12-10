@@ -11,7 +11,7 @@ import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
 import { BlurView } from 'expo-blur';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassCircleButton, SendButton, type ChatMode } from './NativeControls';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
@@ -19,7 +19,8 @@ import { Markdown } from './src/Markdown';
 import { AuthScreen } from './src/AuthScreen';
 import { AuthProvider, useAuth } from './src/auth';
 import type { Session } from './src/api';
-import { ACCENT, API_BASE } from './src/config';
+import { ACCENT } from './src/config';
+import { API_BASE } from './src/env';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
@@ -32,12 +33,12 @@ function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; gly
 // ---- Line icons (menu, new chat, plus, mic, wave) ----
 const stroke = (color: string) => ({ stroke: color, strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
 
+// Two lines, the top one longer, like the ChatGPT menu icon.
 function MenuGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M4 7h16" {...stroke(color)} />
-      <Path d="M4 12h16" {...stroke(color)} />
-      <Path d="M4 17h16" {...stroke(color)} />
+      <Path d="M4 8.5h16" {...stroke(color)} />
+      <Path d="M4 15.5h10" {...stroke(color)} />
     </Svg>
   );
 }
@@ -96,6 +97,39 @@ function GlassCircle({ size, label, onPress, children, style }: {
       style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.7 : 1 }, style]}
     >
       <BlurView tint="dark" intensity={60} style={[styles.glassDisk, { borderRadius: r }]}>
+        {children}
+      </BlurView>
+    </Pressable>
+  );
+}
+
+/**
+ * Soft glass disk for the two top buttons only: strong blur, a very soft edge,
+ * a light shine at the top that fades down, and a shadow so it floats.
+ */
+function GlassHeaderButton({ size, label, onPress, children }: {
+  size: number; label: string; onPress: () => void; children: React.ReactNode;
+}) {
+  const r = size / 2;
+  return (
+    <Pressable
+      onPress={() => { tap(); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.7 : 1 }, styles.headerFloat]}
+    >
+      <BlurView tint="dark" intensity={85} style={[styles.headerGlass, { borderRadius: r }]}>
+        <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
+          <Defs>
+            <LinearGradient id="zenShine" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.26} />
+              <Stop offset="0.45" stopColor="#FFFFFF" stopOpacity={0.06} />
+              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenShine)" />
+        </Svg>
         {children}
       </BlurView>
     </Pressable>
@@ -193,6 +227,9 @@ function ZenApp({ session }: { session: Session }) {
   const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
   const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
   const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 56], extrapolate: 'clamp' });
+  // When the bar is open the "+" leaves the text line, so the text starts at the
+  // left edge of the bar (20 pt), in line with the "+" below it.
+  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: 'clamp' });
 
   const loadThreads = useCallback(async () => {
     const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
@@ -207,17 +244,18 @@ function ZenApp({ session }: { session: Session }) {
   const openRef = useRef(false);
   const dragStart = useRef(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const setDrawer = useCallback((open: boolean, velocity = 0) => {
+  // Steady 250 ms slide; the backdrop fade follows the same value, so it moves in step.
+  const setDrawer = useCallback((open: boolean) => {
     if (open !== openRef.current) tap();
     openRef.current = open;
     setDrawerOpen(open);
     if (open) { Keyboard.dismiss(); loadThreads(); } else { setSearching(false); setSearch(''); }
-    Animated.spring(drawerX, { toValue: open ? drawerW : 0, velocity, useNativeDriver: true, damping: 30, stiffness: 280, mass: 0.9, overshootClamping: true }).start();
+    Animated.timing(drawerX, { toValue: open ? drawerW : 0, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [drawerW, drawerX, loadThreads]);
   const pan = useMemo(() => {
     const finish = (dx: number, vx: number) => {
       const pos = clamp(dragStart.current + dx, 0, drawerW);
-      setDrawer(vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2, vx);
+      setDrawer(vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2);
     };
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, g) => {
@@ -450,13 +488,13 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
-            <GlassCircle size={48} label="Open chats" onPress={() => setDrawer(!openRef.current)}>
+            <GlassHeaderButton size={48} label="Open chats" onPress={() => setDrawer(!openRef.current)}>
               <MenuGlyph size={22} />
-            </GlassCircle>
+            </GlassHeaderButton>
             <Text style={styles.headerTitle} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-            <GlassCircle size={48} label="New chat" onPress={newChat}>
+            <GlassHeaderButton size={48} label="New chat" onPress={newChat}>
               <ComposeGlyph size={22} />
-            </GlassCircle>
+            </GlassHeaderButton>
           </View>
 
           <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
@@ -499,7 +537,7 @@ function ZenApp({ session }: { session: Session }) {
               <View style={styles.composerWrap}>
                 <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
                   <View style={styles.barRow}>
-                    <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center' }} pointerEvents="box-none">
+                    <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
                       <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
                         <PlusGlyph size={22} />
                       </GlassCircle>
@@ -531,10 +569,10 @@ function ZenApp({ session }: { session: Session }) {
                     <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
                       <PlusGlyph size={22} />
                     </GlassCircle>
+                    <View style={{ flex: 1 }} />
                     <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
                       <MicGlyph size={22} />
                     </GlassCircle>
-                    <View style={{ flex: 1 }} />
                     <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={44} />
                   </Animated.View>
                 </Animated.View>
@@ -580,6 +618,8 @@ const styles = StyleSheet.create({
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
   glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
+  headerFloat: { backgroundColor: 'rgba(255,255,255,0.06)', shadowColor: '#000000', shadowOpacity: 0.38, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 10 },
+  headerGlass: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)' },
   headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
 
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
@@ -607,7 +647,7 @@ const styles = StyleSheet.create({
   bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
   barSecond: { overflow: 'hidden', gap: 4 },
-  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingHorizontal: 10, paddingTop: 0, paddingBottom: 0 },
+  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 0, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
   drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 },
