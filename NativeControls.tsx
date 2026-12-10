@@ -117,15 +117,15 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   );
 }
 
-/** Round send button on frosted glass. Turns into a Stop button while Zen is replying. */
-export function SendButton({ onPress, onStop, isDisabled, busy, size = 44, accent = '0,179,60' }: {
-  onPress: () => void; onStop?: () => void; isDisabled?: boolean; busy?: boolean; size?: number; accent?: string;
+/** Round send button. Solid logo green when there is text to send. Turns into a Stop button while Zen is replying. */
+export function SendButton({ onPress, onStop, isDisabled, busy, size = 44 }: {
+  onPress: () => void; onStop?: () => void; isDisabled?: boolean; busy?: boolean; size?: number;
 }) {
   const off = !busy && isDisabled;
   const r = size / 2;
   const frame: ViewStyle = { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' };
-  // Soft translucent green over the glass only when there is text to send.
-  const tintBg = busy ? 'rgba(255,255,255,0.16)' : isDisabled ? 'transparent' : `rgba(${accent},0.32)`;
+  // Solid logo green when there is text to send, so it looks the same in every bar state.
+  const tintBg = busy ? 'rgba(255,255,255,0.16)' : isDisabled ? 'transparent' : '#0DB14B';
   const color = isDisabled && !busy ? 'rgba(255,255,255,0.45)' : '#FFFFFF';
   return (
     <Pressable onPress={() => { if (off) return; tap(); if (busy) onStop?.(); else onPress(); }} disabled={off} accessibilityRole="button" accessibilityLabel={busy ? 'Stop' : 'Send message'} accessibilityState={{ disabled: !!off }} hitSlop={8}
