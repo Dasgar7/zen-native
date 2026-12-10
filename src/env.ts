@@ -4,14 +4,23 @@
  */
 declare const process: { env: Record<string, string | undefined> };
 
-const env = (name: string) => (process.env[name] || '').trim();
+const env = (name: string) => {
+  try {
+    return ((process && process.env && process.env[name]) || '').trim();
+  } catch {
+    return '';
+  }
+};
+
+/** The live auth server. Public URL, not a secret. */
+const DEFAULT_API_BASE = 'https://zen-auth-r6tc.onrender.com';
 
 /**
  * Base URL of the auth server, for example https://zen-auth-r6tc.onrender.com.
- * There is no default host: set EXPO_PUBLIC_API_BASE_URL for every build.
- * An empty value makes the app show a clear error instead of calling a wrong host.
+ * EXPO_PUBLIC_API_BASE_URL wins when it is set. The live server is the fallback,
+ * so a build never ships without an address.
  */
-export const API_BASE = env('EXPO_PUBLIC_API_BASE_URL').replace(/\/+$/, '');
+export const API_BASE = (env('EXPO_PUBLIC_API_BASE_URL') || DEFAULT_API_BASE).replace(/\/+$/, '');
 
 export const API_CONFIGURED = API_BASE.length > 0;
 
