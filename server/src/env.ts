@@ -18,6 +18,8 @@ export type Env = {
   /** When set, /bot/update needs this value in X-Telegram-Bot-Api-Secret-Token. */
   telegramWebhookSecret?: string;
   dataDir: string;
+  /** OAuth apps for connectors. A missing pair means that connector is not served yet. */
+  oauth: Record<'google' | 'github' | 'slack' | 'notion' | 'linear' | 'dropbox' | 'spotify', { clientId: string; clientSecret: string }>;
   supabaseUrl?: string;
   supabaseServiceRoleKey?: string;
   supabaseJwtSecret?: string;
@@ -60,6 +62,15 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
     telegramWebhookUrl: read('TELEGRAM_WEBHOOK_URL') || undefined,
     telegramWebhookSecret: read('TELEGRAM_WEBHOOK_SECRET') || undefined,
     dataDir: read('DATA_DIR') || './data',
+    oauth: {
+      google: { clientId: read('GOOGLE_OAUTH_CLIENT_ID') || read('GOOGLE_CLIENT_ID'), clientSecret: read('GOOGLE_OAUTH_CLIENT_SECRET') || read('GOOGLE_CLIENT_SECRET') },
+      github: { clientId: read('GITHUB_CLIENT_ID'), clientSecret: read('GITHUB_CLIENT_SECRET') },
+      slack: { clientId: read('SLACK_CLIENT_ID'), clientSecret: read('SLACK_CLIENT_SECRET') },
+      notion: { clientId: read('NOTION_CLIENT_ID'), clientSecret: read('NOTION_CLIENT_SECRET') },
+      linear: { clientId: read('LINEAR_CLIENT_ID'), clientSecret: read('LINEAR_CLIENT_SECRET') },
+      dropbox: { clientId: read('DROPBOX_APP_KEY') || read('DROPBOX_CLIENT_ID'), clientSecret: read('DROPBOX_APP_SECRET') || read('DROPBOX_CLIENT_SECRET') },
+      spotify: { clientId: read('SPOTIFY_CLIENT_ID'), clientSecret: read('SPOTIFY_CLIENT_SECRET') },
+    },
     supabaseUrl: read('SUPABASE_URL') || undefined,
     supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,
     supabaseJwtSecret: read('SUPABASE_JWT_SECRET') || undefined,
