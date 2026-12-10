@@ -1,5 +1,5 @@
 /** Google sign in with expo-auth-session (ID token flow). */
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Haptics from 'expo-haptics';
@@ -55,9 +55,11 @@ export function GoogleContinueButton({ onSession, onError }: { onSession: (sessi
   return <GoogleLiveButton onSession={onSession} onError={onError} />;
 }
 
+const GENERIC_ERROR = 'Google sign in did not work. Please try again.';
+
 function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session) => void; onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const [request, , promptAsync] = Google.useIdTokenAuthRequest({
+  const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     clientId: GOOGLE_WEB_CLIENT_ID || undefined,
     webClientId: GOOGLE_WEB_CLIENT_ID || undefined,
     iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
@@ -66,7 +68,43 @@ function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session
     scopes: ['openid', 'profile', 'email'],
   });
 
-  const signIn = async () => {
+  // On native the library returns only a code from promptAsync(). It then swaps that code for
+  // tokens itself and puts the outcome in `response`, which can arrive after the prompt resolves.
+  useEffect(() => {
+    if (!response) return;
+
+    if (response.type === 'success') {
+      const idToken = response.params?.id_token || response.authentication?.idToken;
+      if (!idToken) {
+        setBusy(false);
+        onError('Google did not return a sign in token. Try again.');
+        return;
+      }
+      let alive = true;
+      (async () => {
+        try {
+          const session = await signInWithGoogleIdToken(idToken);
+          if (alive) onSession(session);
+        } catch (err) {
+          if (alive) onError(err instanceof ApiError ? err.message : GENERIC_ERROR);
+        } finally {
+          if (alive) setBusy(false);
+        }
+      })();
+      return () => { alive = false; };
+    }
+
+    if (response.type === 'error') {
+      setBusy(false);
+      onError(GENERIC_ERROR);
+      return;
+    }
+
+    // Dismiss: the user closed the sheet. No error.
+    setBusy(false);
+  }, [response]);
+
+  const signIn = () => {
     if (busy) return;
     Haptics.selectionAsync().catch(() => undefined);
     onError('');
@@ -75,17 +113,11 @@ function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session
       return;
     }
     setBusy(true);
-    try {
-      const result = await promptAsync();
-      if (result.type !== 'success') return; // Cancel and dismiss are not errors.
-      const idToken = result.params?.id_token || result.authentication?.idToken;
-      if (!idToken) throw new ApiError('google_no_token', 'Google did not return a sign in token. Try again.', 0);
-      onSession(await signInWithGoogleIdToken(idToken));
-    } catch (err) {
-      onError(err instanceof ApiError ? err.message : 'Google sign in did not work. Please try again.');
-    } finally {
+    // The result of promptAsync() has only a code on native, so `response` above does the work.
+    promptAsync().catch(() => {
       setBusy(false);
-    }
+      onError(GENERIC_ERROR);
+    });
   };
 
   return <GoogleButtonView busy={busy} onPress={signIn} />;
