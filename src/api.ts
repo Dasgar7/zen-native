@@ -31,6 +31,17 @@ export type StartResult = {
 
 export type LinkStatus = 'waiting' | 'code_sent' | 'number_mismatch' | 'expired';
 
+export type ConnectorInfo = {
+  id: string;
+  name: string;
+  kind: 'oauth' | 'key' | 'soon';
+  /** True when the server can really serve this connector now. */
+  available: boolean;
+  connected: boolean;
+  method?: 'oauth' | 'key';
+  account?: string;
+};
+
 export class ApiError extends Error {
   constructor(
     readonly code: string,
@@ -44,7 +55,12 @@ export class ApiError extends Error {
 
 type ErrorBody = { error?: { code?: string; message?: string; retryAfterSeconds?: number } };
 
-async function request<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<T> {
+async function request<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: Record<string, unknown>,
+  token?: string,
+): Promise<T> {
   if (!API_CONFIGURED) {
     throw new ApiError('config', 'The app has no server address. Set EXPO_PUBLIC_API_BASE_URL and rebuild.', 0);
   }
@@ -54,7 +70,11 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: Record<st
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: controller.signal,
     });
@@ -92,3 +112,22 @@ export const verifyPhoneCode = (phone: string, code: string) =>
 
 export const signInWithGoogleIdToken = (idToken: string) =>
   post<Session>('/auth/google', { idToken });
+
+/** The account as the server has it (name and photo may be newer than the session). */
+export const fetchMe = (token: string) => request<{ user: SessionUser }>('GET', '/auth/me', undefined, token);
+
+/** Save a name, a photo, or both. A field that is not sent keeps its old value. */
+export const saveProfile = (token: string, patch: { name?: string; photo?: string }) =>
+  request<{ user: SessionUser }>('PATCH', '/auth/me', patch, token);
+
+export const listConnectors = (token: string) =>
+  request<{ connectors: ConnectorInfo[] }>('GET', '/connectors', undefined, token);
+
+export const startConnector = (token: string, id: string) =>
+  request<{ url: string }>('POST', `/connectors/${encodeURIComponent(id)}/start`, {}, token);
+
+export const saveConnectorKey = (token: string, id: string, key: string) =>
+  request<{ connected: boolean }>('POST', `/connectors/${encodeURIComponent(id)}/key`, { key }, token);
+
+export const removeConnector = (token: string, id: string) =>
+  request<{ connected: boolean }>('DELETE', `/connectors/${encodeURIComponent(id)}`, undefined, token);
