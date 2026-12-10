@@ -160,6 +160,14 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   /** Test and local helper: feed one bot update through the real handler. */
   app.post('/bot/update', async (request, reply) => {
     if (!botHandler) throw new ApiError(503, 'bot_disabled', 'The bot is not running.');
+    // Telegram echoes the secret we gave setWebhook. Without a secret we accept as before.
+    if (env.telegramWebhookSecret) {
+      const header = request.headers['x-telegram-bot-api-secret-token'];
+      const given = Array.isArray(header) ? header[0] : header;
+      if (given !== env.telegramWebhookSecret) {
+        throw new ApiError(401, 'unauthorized', 'Bad Telegram webhook secret.');
+      }
+    }
     const body = objectBody(request);
     await botHandler.handle(body as never);
     return reply.send({ ok: true });
