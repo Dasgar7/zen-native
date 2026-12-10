@@ -9,7 +9,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "backgroundColor": "#000000",
     "ios": {
       "bundleIdentifier": "ai.zen.app",
@@ -17,6 +17,8 @@
       "buildNumber": "1",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Zen uses your photo for your profile.",
+        "NSCameraUsageDescription": "Zen uses the camera to take your profile photo.",
         "CFBundleURLTypes": [
           {
             "CFBundleURLSchemes": [
@@ -66,12 +68,19 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Zen uses your photo for your profile.",
+          "cameraPermission": "Zen uses the camera to take your profile photo."
+        }
+      ]
     ],
     "extra": {
       "googleIosClientId": "75133538810-raii1rfleh5ff1j3nnipia9jagilrvke.apps.googleusercontent.com",
       "googleWebClientId": "75133538810-2rdh6tt8vum224jc2pdop7qerrjj3qo8.apps.googleusercontent.com",
-      "apiBaseUrl": "https://zen-ai-chatbot-drab.vercel.app",
+      "apiBaseUrl": "https://zen-auth-r6tc.onrender.com",
       "supabaseUrl": "https://c--4fb3e1d8-433d-4912-a4b2-7ebe5dd544af-prod.lovable.cloud",
       "supabaseKey": "sb_publishable_pl2ETBV3G8E0W1PPJrjROA_BRxS-Mq6"
     }
