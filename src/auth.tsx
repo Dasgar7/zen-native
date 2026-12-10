@@ -10,6 +10,8 @@ type AuthState = {
   status: 'loading' | 'signedOut' | 'signedIn';
   session: Session | null;
   commit: (session: Session) => Promise<void>;
+  /** Change fields of the signed in user in place (name, photo). */
+  patchUser: (patch: Partial<Session['user']>) => void;
   signOut: () => Promise<void>;
 };
 
@@ -60,6 +62,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const patchUser = useCallback((patch: Partial<Session['user']>) => {
+    setSession(current => {
+      if (!current) return current;
+      const next = { ...current, user: { ...current.user, ...patch } };
+      SecureStore.setItemAsync(SESSION_KEY, JSON.stringify(next)).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
   const signOut = useCallback(async () => {
     setAccessToken(null);
     setSession(null);
@@ -71,7 +82,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const value = useMemo<AuthState>(() => ({ status, session, commit, signOut }), [status, session, commit, signOut]);
+  const value = useMemo<AuthState>(() => ({ status, session, commit, patchUser, signOut }), [status, session, commit, patchUser, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
