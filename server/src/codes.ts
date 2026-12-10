@@ -11,7 +11,7 @@
  * live 5 minutes and allow 5 attempts. Start links live 10 minutes.
  */
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
-import { InvalidPhoneError, maskPhone, normalizeE164 } from './phone.js';
+import { maskPhone, phoneDigits } from './phone.js';
 import { CodeDeliveryError, type CodeSender } from './telegram.js';
 
 export const CODE_TTL_SECONDS = 5 * 60;
@@ -239,18 +239,13 @@ export class PhoneCodeService {
       return { status: 'mismatch' };
     }
 
-    let shared: string;
-    try {
-      shared = normalizeE164(contactPhone.replace(/^00/, '+'));
-    } catch (err) {
-      if (err instanceof InvalidPhoneError) {
-        pending.status = 'number_mismatch';
-        return { status: 'mismatch' };
-      }
-      throw err;
-    }
-
-    if (shared !== pending.phone) {
+    // Telegram does not always send the "+" or the same separators, so
+    // compare digits only: no "+", no spaces, no leading zeros, no "00".
+    const sharedDigits = phoneDigits(contactPhone);
+    if (sharedDigits !== phoneDigits(pending.phone)) {
+      console.warn(
+        `[zen-auth] shared number ${maskPhone(sharedDigits)} does not match ${maskPhone(pending.phone)}`,
+      );
       pending.status = 'number_mismatch';
       return { status: 'mismatch' };
     }
