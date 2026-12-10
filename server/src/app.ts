@@ -3,12 +3,15 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import type { Env } from './env.js';
 import { PhoneCodeService, RateLimitedError } from './codes.js';
 import { CodeDeliveryError, TelegramGatewaySender, type CodeSender } from './telegram.js';
-import { BotHandler, shareNumberKeyboard, type BotApi, type BotLogger } from './bot.js';
+import { BotHandler, shareNumberKeyboard, type BotApi, type BotLogger, type BotProfileApi } from './bot.js';
 import { InvalidPhoneError, normalizeE164, toE164 } from './phone.js';
 import { UserStore, type UserRecord } from './store.js';
 import { signSession, verifySession } from './token.js';
 import { GoogleNotConfiguredError, InvalidGoogleTokenError, verifyGoogleIdToken, hasGoogleConfig } from './google.js';
 import { ensureSupabaseUser } from './supabase.js';
+import { BadImageError, decodeImage, readAvatar, writeAvatar } from './avatar.js';
+import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
+import { authorizeUrl, exchangeCode, providerConfig, signState, verifyState } from './oauth.js';
 
 export type BuildOptions = {
   env: Env;
@@ -18,6 +21,9 @@ export type BuildOptions = {
   /** Share the service with the polling loop in index.ts. */
   codes?: PhoneCodeService;
   store?: UserStore;
+  connectors?: ConnectorStore;
+  /** Lets the webhook path ask for a name and a photo too. */
+  profile?: BotProfileApi;
   now?: () => number;
   log?: BotLogger;
 };
@@ -47,6 +53,23 @@ class ApiError extends Error {
 }
 
 const bad = (code: string, message: string) => new ApiError(400, code, message);
+
+/** A tiny page shown in the browser when an OAuth flow returns. */
+const htmlPage = (message: string) => {
+  const safe = message.replace(/[<>&]/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[ch] as string));
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zen</title></head><body style="margin:0;background:#0B0B0B;color:#F4F4F5;font-family:-apple-system,system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:32px"><p style="font-size:18px;line-height:1.5;max-width:340px">${safe}</p></body></html>`;
+};
+
+/** Public base URL: the configured one, or the host this request came in on. */
+const baseUrl = (request: FastifyRequest, env: Env) => {
+  const host = request.headers.host;
+  const forwarded = request.headers['x-forwarded-proto'];
+  const proto = (Array.isArray(forwarded) ? forwarded[0] : forwarded) || request.protocol || 'https';
+  const fromRequest = host ? `${proto}://${host}` : env.publicBaseUrl;
+  const configured = env.publicBaseUrl && !/localhost|127\.0\.0\.1/.test(env.publicBaseUrl);
+  return (configured ? env.publicBaseUrl : fromRequest).replace(/\/+$/, '');
+};
+
 const objectBody = (request: FastifyRequest): Record<string, unknown> => {
   const body = request.body;
   if (!body || typeof body !== 'object') throw bad('invalid_request', 'Send a JSON object.');
@@ -64,6 +87,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     ? new TelegramGatewaySender(env.telegramGatewayToken)
     : undefined);
   const store = options.store ?? new UserStore(env.dataDir);
+  const connectors = options.connectors ?? new ConnectorStore(env.dataDir);
   const codes = options.codes ?? new PhoneCodeService({
     mode: env.telegramMode,
     botUsername: env.telegramBotUsername,
@@ -77,7 +101,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     warn: (m: string) => console.warn(m),
     error: (m: string) => console.error(m),
   };
-  const botHandler = options.bot ? new BotHandler(options.bot, codes, log) : undefined;
+  const botHandler = options.bot ? new BotHandler(options.bot, codes, log, options.profile) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
     if (!env.corsOrigins.length) return;
@@ -86,7 +110,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       reply.header('Access-Control-Allow-Origin', origin);
       reply.header('Vary', 'Origin');
       reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-      reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
     }
     if (request.method === 'OPTIONS') return reply.status(204).send();
   });
@@ -238,6 +262,125 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!user) throw new ApiError(401, 'unknown_user', 'This account no longer exists.');
     const provider = claims.providers?.includes('google') ? 'google' : 'phone';
     return reply.send({ user: publicUser(user, provider) });
+  });
+
+  // Save a new name, a new photo, or both. A missing field keeps the old value.
+  app.patch('/auth/me', { bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
+    const claims = await bearer(request);
+    const user = await store.get(claims.sub);
+    if (!user) throw new ApiError(401, 'unknown_user', 'This account no longer exists.');
+    const body = objectBody(request);
+    const patch: Partial<UserRecord> = {};
+    if (typeof body.name === 'string') {
+      const name = body.name.trim().slice(0, 60);
+      if (!name) throw bad('invalid_name', 'Send a name.');
+      patch.name = name;
+    }
+    if (typeof body.photo === 'string' && body.photo.trim()) {
+      let bytes: Buffer;
+      try {
+        bytes = decodeImage(body.photo);
+      } catch (err) {
+        throw bad('invalid_photo', err instanceof BadImageError ? err.message : 'The photo is not valid image data.');
+      }
+      await writeAvatar(env.dataDir, user.id, bytes);
+      patch.avatarUrl = `${baseUrl(request, env)}/auth/avatar/${user.id}?v=${Date.now()}`;
+    }
+    if (!Object.keys(patch).length) throw bad('nothing_to_change', 'Send a name or a photo.');
+    const updated = (await store.update(user.id, patch)) ?? user;
+    const provider = claims.providers?.includes('google') ? 'google' : 'phone';
+    return reply.send({ user: publicUser(updated, provider) });
+  });
+
+  app.get('/auth/avatar/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const bytes = await readAvatar(env.dataDir, id);
+    if (!bytes) return reply.status(404).send({ error: { code: 'not_found', message: 'No photo for this account.' } });
+    reply.header('Cache-Control', 'public, max-age=300');
+    return reply.type('image/jpeg').send(bytes);
+  });
+
+  // ---- Connectors ----
+  app.get('/connectors', async (request, reply) => {
+    const claims = await bearer(request);
+    const mine = await connectors.list(claims.sub);
+    const list = CONNECTORS.map(def => {
+      const saved = mine.find(m => m.connector === def.id);
+      const available = def.kind === 'key' ? true : def.kind === 'oauth' ? Boolean(def.provider && providerConfig(env, def.provider)) : false;
+      return {
+        id: def.id,
+        name: def.name,
+        kind: def.kind,
+        available,
+        connected: Boolean(saved),
+        ...(saved?.method ? { method: saved.method } : {}),
+        ...(saved?.account ? { account: saved.account } : {}),
+      };
+    });
+    return reply.send({ connectors: list });
+  });
+
+  const redirectUri = (request: FastifyRequest, provider: string) =>
+    `${baseUrl(request, env)}/auth/oauth/${provider}/callback`;
+
+  app.post('/connectors/:connector/start', async (request, reply) => {
+    const claims = await bearer(request);
+    const { connector } = request.params as { connector: string };
+    const def = connectorById(connector);
+    if (!def || def.kind !== 'oauth' || !def.provider) throw new ApiError(404, 'connector_unsupported', 'This connector is not ready yet.');
+    const cfg = providerConfig(env, def.provider);
+    if (!cfg) throw new ApiError(501, 'connector_not_configured', 'This connector has no keys on the server yet.');
+    const state = signState(env.sessionSecret, { userId: claims.sub, connector: def.id, exp: Date.now() + 10 * 60_000 });
+    return reply.send({ url: authorizeUrl(cfg, redirectUri(request, def.provider), state, def.scope) });
+  });
+
+  app.get('/auth/oauth/:provider/callback', async (request, reply) => {
+    const { provider } = request.params as { provider: string };
+    const query = request.query as { code?: string; state?: string; error?: string };
+    const payload = query.state ? verifyState(env.sessionSecret, query.state) : undefined;
+    const def = payload ? connectorById(payload.connector) : undefined;
+    const cfg = def && def.provider === provider ? providerConfig(env, def.provider) : undefined;
+    if (!payload || !def || !cfg) {
+      return reply.type('text/html').status(400).send(htmlPage('That link expired or is not valid. Start again in Zen.'));
+    }
+    if (query.error || !query.code) {
+      return reply.type('text/html').status(400).send(htmlPage('The app did not allow the connection. You can close this page.'));
+    }
+    try {
+      const result = await exchangeCode(cfg, query.code, redirectUri(request, provider));
+      await connectors.set({
+        userId: payload.userId,
+        connector: def.id,
+        method: 'oauth',
+        secret: result.accessToken,
+        refresh: result.refreshToken,
+        account: result.account,
+      });
+    } catch (err) {
+      log.error(`OAuth for ${def.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+      return reply.type('text/html').status(502).send(htmlPage('Zen could not finish the connection. Go back to the app and try again.'));
+    }
+    return reply.type('text/html').send(htmlPage(`${def.name} is connected. You can go back to Zen.`));
+  });
+
+  app.post('/connectors/:connector/key', async (request, reply) => {
+    const claims = await bearer(request);
+    const { connector } = request.params as { connector: string };
+    const def = connectorById(connector);
+    if (!def || def.kind === 'soon') throw new ApiError(404, 'connector_unsupported', 'This connector is not ready yet.');
+    const body = objectBody(request);
+    const key = stringField(body, 'key');
+    if (key.length > 4000) throw bad('invalid_key', 'That key is too long.');
+    const account = typeof body.account === 'string' ? body.account.trim().slice(0, 80) : undefined;
+    await connectors.set({ userId: claims.sub, connector: def.id, method: 'key', secret: key, account });
+    return reply.send({ connected: true });
+  });
+
+  app.delete('/connectors/:connector', async (request, reply) => {
+    const claims = await bearer(request);
+    const { connector } = request.params as { connector: string };
+    await connectors.remove(claims.sub, connector);
+    return reply.send({ connected: false });
   });
 
   return app;
