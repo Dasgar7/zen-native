@@ -23,9 +23,6 @@ workflows:
       - name: Build unsigned app
         script: |
           set -e
-          set -o allexport
-          source ../.env
-          set +o allexport
           xcodebuild \
             -workspace ios/Zen.xcworkspace \
             -scheme Zen \
