@@ -378,7 +378,7 @@ function ZenApp({ session }: { session: Session }) {
           <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
             <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
               {messages.length === 0 ? (
-                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                   {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
                     <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
                     <Text style={styles.heroTitle}>{greeting(firstName)}</Text>
