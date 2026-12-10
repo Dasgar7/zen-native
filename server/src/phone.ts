@@ -25,6 +25,11 @@ export function normalizeE164(value: string): string {
   return trimmed;
 }
 
+/** Digits only, for comparison: drop "+", spaces and the "00" prefix. */
+export function phoneDigits(value: string): string {
+  return value.replace(/\D/g, '').replace(/^0+/, '');
+}
+
 /** "+1 415 555 0123" -> "+1 415 ••• 0123" for logs and messages. */
 export function maskPhone(e164: string): string {
   if (e164.length < 6) return e164;
