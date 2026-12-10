@@ -1,5 +1,5 @@
 import { fetch as expoFetch } from 'expo/fetch';
-import { API_BASE } from './config';
+import { API_BASE } from './env';
 
 export type Source = { url: string; title?: string };
 export type Step = { id: string; kind: 'search' | 'page'; status: string; query?: string; url?: string; title?: string };
