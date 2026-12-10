@@ -13,6 +13,10 @@ export type Env = {
   telegramBotToken: string;
   telegramBotUsername: string;
   telegramGatewayToken: string;
+  /** Full public URL of POST /bot/update. Empty means long polling. */
+  telegramWebhookUrl?: string;
+  /** When set, /bot/update needs this value in X-Telegram-Bot-Api-Secret-Token. */
+  telegramWebhookSecret?: string;
   dataDir: string;
   supabaseUrl?: string;
   supabaseServiceRoleKey?: string;
@@ -53,6 +57,8 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
     telegramBotToken: botToken,
     telegramBotUsername: (read('TELEGRAM_BOT_USERNAME') || 'ZenVerifyBot').replace(/^@/, ''),
     telegramGatewayToken: gatewayToken,
+    telegramWebhookUrl: read('TELEGRAM_WEBHOOK_URL') || undefined,
+    telegramWebhookSecret: read('TELEGRAM_WEBHOOK_SECRET') || undefined,
     dataDir: read('DATA_DIR') || './data',
     supabaseUrl: read('SUPABASE_URL') || undefined,
     supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,

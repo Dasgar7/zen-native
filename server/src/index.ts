@@ -1,7 +1,7 @@
 import { readEnv } from './env.js';
 import { buildApp } from './app.js';
 import { PhoneCodeService } from './codes.js';
-import { BotHandler, HttpBotApi, runBotPolling } from './bot.js';
+import { BotHandler, HttpBotApi, runBotPolling, setBotWebhook, shouldPollBot } from './bot.js';
 import { TelegramGatewaySender } from './telegram.js';
 
 const env = readEnv();
@@ -29,7 +29,7 @@ const codes = new PhoneCodeService({
 const app = buildApp({ env, bot, codes, log });
 
 app.listen({ port: env.port, host: '0.0.0.0' })
-  .then(address => {
+  .then(async address => {
     console.log(`Zen auth server on ${address}`);
     console.log(`Telegram mode: ${env.telegramMode}${env.telegramMode === 'dev' ? ' (codes are printed to this log)' : ''}`);
     if (env.telegramMode === 'bot') console.log(`Bot link base: https://t.me/${env.telegramBotUsername}?start=<token>`);
@@ -38,12 +38,19 @@ app.listen({ port: env.port, host: '0.0.0.0' })
       console.warn('Supabase values are incomplete: sign in works, but chats will not sync.');
     }
 
-    // Long polling runs in the same process; no webhook and no public URL needed.
     if (bot) {
       const handler = new BotHandler(bot, codes, log);
-      runBotPolling(bot, handler, log).catch(err => {
-        console.error('Telegram bot stopped:', err);
-      });
+      if (shouldPollBot(env)) {
+        // Long polling runs in the same process; no webhook and no public URL needed.
+        runBotPolling(bot, handler, log).catch(err => {
+          console.error('Telegram bot stopped:', err);
+        });
+      } else {
+        // A webhook is set, so Telegram delivers updates to POST /bot/update.
+        // getUpdates would fail with a conflict, so polling stays off.
+        await setBotWebhook(env.telegramBotToken, env.telegramWebhookUrl!, log);
+        console.log(`Bot updates arrive at the webhook ${env.telegramWebhookUrl}. Long polling is off.`);
+      }
     }
   })
   .catch(err => {
