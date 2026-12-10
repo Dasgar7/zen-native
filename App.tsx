@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
+  ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
   Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
@@ -9,7 +9,7 @@ import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
-import { GlassCircleButton, GlassIconButton, GlassMenu, GlassSurface, ModeMenu, PlusMenu, SendButton, type ChatMode } from './NativeControls';
+import { GlassCircleButton, SendButton, type ChatMode } from './NativeControls';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
 import { Markdown } from './src/Markdown';
@@ -71,6 +71,31 @@ function ZenApp({ session }: { session: Session }) {
   const [sourcesFor, setSourcesFor] = useState<Source[] | null>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  // ---- Message bar motion: rests as a pill, grows when the keyboard opens ----
+  const expand = useRef(new Animated.Value(0)).current;
+  const barIn = useRef(new Animated.Value(0)).current;
+  const grow = useCallback((to: number) => {
+    Animated.timing(expand, { toValue: to, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+  }, [expand]);
+  // The bar rises into place when the chat screen mounts.
+  useEffect(() => {
+    Animated.timing(barIn, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [barIn]);
+  // The keyboard opening or closing also grows or shrinks the bar.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, () => grow(1));
+    const hide = Keyboard.addListener(hideEvent, () => grow(0));
+    return () => { show.remove(); hide.remove(); };
+  }, [grow]);
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [56, 96], extrapolate: 'clamp' });
+  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 22], extrapolate: 'clamp' });
+  const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
+  const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, 40], extrapolate: 'clamp' });
+  const barLift = barIn.interpolate({ inputRange: [0, 1], outputRange: [24, 0] });
 
   const loadThreads = useCallback(async () => {
     const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
@@ -329,19 +354,13 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header}>
-            <GlassCircleButton systemImage="line.2.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)} />
-            <View style={{ flex: 1 }} />
-            <GlassSurface style={styles.headerPill} glassStyle={styles.headerPillGlass}>
-              <GlassIconButton plain systemImage="square.and.pencil" label="New chat" onPress={newChat} fallback={{ style: styles.headerAction, glyph: '✎', glyphStyle: styles.headerGlyph }} />
-              <GlassMenu plain items={[
-                { label: 'New chat', systemImage: 'square.and.pencil', onPress: newChat },
-                ...(current ? [
-                  { label: current.is_pinned ? 'Unpin chat' : 'Pin chat', systemImage: 'pin', onPress: async () => { await supabase.from('threads').update({ is_pinned: !current.is_pinned }).eq('id', current.id); loadThreads(); } },
-                  { label: 'Delete chat', systemImage: 'trash', destructive: true, onPress: () => threadActions(current) },
-                ] : []),
-                { label: 'Sign out', systemImage: 'rectangle.portrait.and.arrow.right', onPress: signOut },
-              ]} fallback={{ style: styles.headerAction, glyph: '•••', glyphStyle: styles.headerGlyph, onPress: signOut }} />
-            </GlassSurface>
+            <Pressable onPress={() => { tap(); setDrawer(!openRef.current); }} style={styles.headerCircle} accessibilityRole="button" accessibilityLabel="Open chats">
+              <Icon name="line.3.horizontal" glyph="☰" size={20} />
+            </Pressable>
+            <Text style={styles.headerTitle} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+            <Pressable onPress={() => { newChat(); }} style={styles.headerCircle} accessibilityRole="button" accessibilityLabel="New chat">
+              <Icon name="square.and.pencil" glyph="✎" size={19} />
+            </Pressable>
           </View>
 
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
@@ -376,28 +395,61 @@ function ZenApp({ session }: { session: Session }) {
             )}
 
             {/* Message bar, pinned to the bottom */}
-            <View style={styles.composerWrap}>
-              <GlassSurface style={styles.composer} glassStyle={styles.composerGlass}>
-                <TextInput
-                  ref={inputRef}
-                  value={draft}
-                  onChangeText={setDraft}
-                  placeholder="Ask Zen"
-                  placeholderTextColor="#8E8E93"
-                  multiline
-                  maxLength={20000}
-                  style={styles.input}
-                  keyboardAppearance="dark"
-                  accessibilityLabel="Message Zen"
-                />
-                <View style={styles.composerRow}>
-                  <PlusMenu mode={mode} onChange={setMode} />
-                  <ModeMenu mode={mode} onChange={setMode} fallback={{ style: styles.modePill, textStyle: styles.modeText }} />
-                  <View style={{ flex: 1 }} />
-                  <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={40} />
+            <Animated.View style={[styles.composerWrap, { opacity: barIn, transform: [{ translateY: barLift }] }]}>
+              <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
+                <View style={styles.barRow}>
+                  <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center' }} pointerEvents="box-none">
+                    <Pressable
+                      onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
+                      style={styles.roundPlus}
+                      accessibilityRole="button"
+                      accessibilityLabel="Options"
+                      hitSlop={4}
+                    >
+                      <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
+                    </Pressable>
+                  </Animated.View>
+                  <TextInput
+                    ref={inputRef}
+                    value={draft}
+                    onChangeText={setDraft}
+                    onFocus={() => grow(1)}
+                    onBlur={() => grow(0)}
+                    placeholder="Ask Zen"
+                    placeholderTextColor="#8E8E93"
+                    multiline
+                    maxLength={20000}
+                    style={styles.input}
+                    keyboardAppearance="dark"
+                    accessibilityLabel="Message Zen"
+                  />
+                  <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
+                    <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
+                      <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
+                    </Pressable>
+                    <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundVoice} accessibilityRole="button" accessibilityLabel="Speak to Zen" hitSlop={4}>
+                      <Icon name="waveform" glyph="◍" size={16} color="#FFFFFF" />
+                    </Pressable>
+                  </Animated.View>
                 </View>
-              </GlassSurface>
-            </View>
+                <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
+                  <Pressable
+                    onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
+                    style={styles.roundPlus}
+                    accessibilityRole="button"
+                    accessibilityLabel="Options"
+                    hitSlop={4}
+                  >
+                    <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
+                  </Pressable>
+                  <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
+                    <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
+                  </Pressable>
+                  <View style={{ flex: 1 }} />
+                  <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={36} />
+                </Animated.View>
+              </Animated.View>
+            </Animated.View>
           </KeyboardAvoidingView>
         </SafeAreaView>
         <Animated.View pointerEvents={drawerOpen ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
@@ -437,10 +489,8 @@ const styles = StyleSheet.create({
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' },
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 10 },
-  headerPill: { flexDirection: 'row', alignItems: 'center', height: 48, borderRadius: 24, paddingHorizontal: 6, gap: 2, backgroundColor: '#1C1C1F', borderWidth: StyleSheet.hairlineWidth, borderColor: '#36363B' },
-  headerPillGlass: { backgroundColor: 'transparent', borderWidth: 0 },
-  headerAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  headerGlyph: { color: '#F4F4F5', fontSize: 18, fontWeight: '600' },
+  headerCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' },
+  headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
 
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
   heroLogo: { width: 54, height: 54, marginBottom: 18 },
@@ -464,12 +514,13 @@ const styles = StyleSheet.create({
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
   composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
-  composer: { borderRadius: 28, backgroundColor: '#1C1C1F', borderWidth: StyleSheet.hairlineWidth, borderColor: '#36363B', paddingTop: 12, paddingBottom: 8, paddingHorizontal: 8 },
-  composerGlass: { backgroundColor: 'transparent', borderWidth: 0 },
-  input: { color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 150, minHeight: 26, paddingHorizontal: 10, paddingTop: 0, paddingBottom: 6 },
-  composerRow: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  modePill: { height: 34, borderRadius: 17, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#2A2A2E' },
-  modeText: { color: '#F4F4F5', fontSize: 14, fontWeight: '600' },
+  bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, overflow: 'hidden' },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 40 },
+  barSecond: { overflow: 'hidden', gap: 4 },
+  roundPlus: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
+  roundGhost: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  roundVoice: { width: 36, height: 36, borderRadius: 18, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingHorizontal: 10, paddingTop: 0, paddingBottom: 0 },
 
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
   drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 },
