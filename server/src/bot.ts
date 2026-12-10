@@ -193,12 +193,14 @@ export class HttpBotApi implements BotApi {
 
 /**
  * Tells Telegram to POST updates to `webhookUrl` instead of holding them for
- * getUpdates. Never removes the webhook. Returns false and logs a warning when
- * Telegram refuses, so the server can still start.
+ * getUpdates. When `secret` is not empty Telegram also sends it back in
+ * X-Telegram-Bot-Api-Secret-Token. Never removes the webhook. Returns false and
+ * logs a warning when Telegram refuses, so the server can still start.
  */
 export async function setBotWebhook(
   token: string,
   webhookUrl: string,
+  secret: string,
   log: BotLogger,
   base = 'https://api.telegram.org',
 ): Promise<boolean> {
@@ -206,7 +208,11 @@ export async function setBotWebhook(
     const res = await fetch(`${base}/bot${token}/setWebhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ url: webhookUrl, allowed_updates: ['message'] }),
+      body: JSON.stringify({
+        url: webhookUrl,
+        allowed_updates: ['message'],
+        ...(secret ? { secret_token: secret } : {}),
+      }),
       signal: AbortSignal.timeout(15_000),
     });
     const json = (await res.json().catch(() => null)) as ApiResponse<boolean> | null;
