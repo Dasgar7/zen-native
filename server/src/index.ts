@@ -1,8 +1,10 @@
 import { readEnv } from './env.js';
 import { buildApp } from './app.js';
 import { PhoneCodeService } from './codes.js';
-import { BotHandler, HttpBotApi, runBotPolling, setBotWebhook, shouldPollBot } from './bot.js';
+import { BotHandler, HttpBotApi, runBotPolling, setBotWebhook, shouldPollBot, type BotProfileApi } from './bot.js';
 import { TelegramGatewaySender } from './telegram.js';
+import { UserStore } from './store.js';
+import { writeAvatar } from './avatar.js';
 
 const env = readEnv();
 const log = {
@@ -26,7 +28,25 @@ const codes = new PhoneCodeService({
     : undefined,
 });
 
-const app = buildApp({ env, bot, codes, log });
+// The bot and the API share one user store, so a name or photo sent to the bot
+// lands on the same record the app reads.
+const store = new UserStore(env.dataDir);
+const publicBase = env.publicBaseUrl.replace(/\/+$/, '');
+const profile: BotProfileApi = {
+  nameFor: async phone => (await store.byPhone(phone))?.name,
+  setName: async (phone, name) => {
+    const user = await store.byPhone(phone);
+    if (user) await store.update(user.id, { name });
+  },
+  savePhoto: async (phone, bytes) => {
+    const user = await store.byPhone(phone);
+    if (!user) return;
+    await writeAvatar(env.dataDir, user.id, Buffer.from(bytes));
+    await store.update(user.id, { avatarUrl: `${publicBase}/auth/avatar/${user.id}?v=${Date.now()}` });
+  },
+};
+
+const app = buildApp({ env, bot, codes, store, profile, log });
 
 app.listen({ port: env.port, host: '0.0.0.0' })
   .then(async address => {
@@ -37,9 +57,11 @@ app.listen({ port: env.port, host: '0.0.0.0' })
     if (!env.supabaseUrl || !env.supabaseServiceRoleKey || !env.supabaseJwtSecret) {
       console.warn('Supabase values are incomplete: sign in works, but chats will not sync.');
     }
+    const connectors = Object.entries(env.oauth).filter(([, c]) => c.clientId && c.clientSecret).map(([id]) => id);
+    console.log(`OAuth connectors ready: ${connectors.length ? connectors.join(', ') : 'none'}`);
 
     if (bot) {
-      const handler = new BotHandler(bot, codes, log);
+      const handler = new BotHandler(bot, codes, log, profile);
       if (shouldPollBot(env)) {
         // Long polling runs in the same process; no webhook and no public URL needed.
         runBotPolling(bot, handler, log).catch(err => {
