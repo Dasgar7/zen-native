@@ -59,6 +59,7 @@ function Root() {
 
 function ZenApp({ session }: { session: Session }) {
   const insets = useSafeAreaInsets();
+  const { width: screenW, height: screenH } = useWindowDimensions();
   const { signOut: endSession } = useAuth();
   const nameParts = (session.user.name || '').trim();
   const fullName: string = nameParts || session.user.email?.split('@')[0] || session.user.phone || 'You';
@@ -96,18 +97,27 @@ function ZenApp({ session }: { session: Session }) {
   }, [fade]);
   const settle = fade.interpolate({ inputRange: [0, 1], outputRange: [12, 0], extrapolate: 'clamp' });
   // The keyboard opening or closing also grows or shrinks the bar.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(Platform.OS === 'ios' ? 52 : 82);
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const show = Keyboard.addListener(showEvent, () => grow(1));
-    const hide = Keyboard.addListener(hideEvent, () => grow(0));
+    const show = Keyboard.addListener(showEvent, e => { setKeyboardHeight(e.endCoordinates.height); grow(1); });
+    const hide = Keyboard.addListener(hideEvent, () => { setKeyboardHeight(0); grow(0); });
     return () => { show.remove(); hide.remove(); };
   }, [grow]);
-  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [56, 96], extrapolate: 'clamp' });
+  // Keep the grown bar fully visible above the keyboard. On a short screen it
+  // shrinks to 88 instead of 96.
+  const grownBar = useMemo(() => {
+    if (!keyboardHeight || !headerHeight) return 96;
+    const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
+    return room >= 96 ? 96 : 88;
+  }, [keyboardHeight, headerHeight, screenH, insets.top]);
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [56, grownBar], extrapolate: 'clamp' });
   const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 22], extrapolate: 'clamp' });
   const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
   const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
-  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, 40], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 56], extrapolate: 'clamp' });
 
   const loadThreads = useCallback(async () => {
     const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
@@ -117,7 +127,6 @@ function ZenApp({ session }: { session: Session }) {
   useEffect(() => { loadThreads(); }, [loadThreads]);
 
   // ---- Swipeable sidebar (content slides right, drawer underneath) ----
-  const { width: screenW } = useWindowDimensions();
   const drawerW = Math.round(Math.min(screenW * 0.82, 360));
   const drawerX = useRef(new Animated.Value(0)).current;
   const openRef = useRef(false);
@@ -336,7 +345,6 @@ function ZenApp({ session }: { session: Session }) {
           <Icon name="square.and.pencil" glyph="✎" size={19} color="#F4F4F5" />
           <Text style={styles.drawerNewText}>New chat</Text>
         </Pressable>
-        <Text style={styles.drawerSection}>Chats</Text>
         <FlatList
           data={filtered}
           keyExtractor={t => t.id}
@@ -365,7 +373,7 @@ function ZenApp({ session }: { session: Session }) {
       {/* Main */}
       <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
-          <View style={styles.header}>
+          <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
             <Pressable onPress={() => { tap(); setDrawer(!openRef.current); }} style={styles.headerCircle} accessibilityRole="button" accessibilityLabel="Open chats">
               <Icon name="line.3.horizontal" glyph="☰" size={20} />
             </Pressable>
@@ -376,7 +384,11 @@ function ZenApp({ session }: { session: Session }) {
           </View>
 
           <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
-            <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+            >
               {messages.length === 0 ? (
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                   {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
