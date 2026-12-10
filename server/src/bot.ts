@@ -192,6 +192,45 @@ export class HttpBotApi implements BotApi {
 }
 
 /**
+ * Tells Telegram to POST updates to `webhookUrl` instead of holding them for
+ * getUpdates. Never removes the webhook. Returns false and logs a warning when
+ * Telegram refuses, so the server can still start.
+ */
+export async function setBotWebhook(
+  token: string,
+  webhookUrl: string,
+  log: BotLogger,
+  base = 'https://api.telegram.org',
+): Promise<boolean> {
+  try {
+    const res = await fetch(`${base}/bot${token}/setWebhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ url: webhookUrl, allowed_updates: ['message'] }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json().catch(() => null)) as ApiResponse<boolean> | null;
+    if (!res.ok || !json?.ok) {
+      log.warn(`Telegram setWebhook failed: ${json?.description || `HTTP ${res.status}`}. Updates may not reach ${webhookUrl}.`);
+      return false;
+    }
+    log.info(`Telegram webhook set to ${webhookUrl} (allowed updates: message).`);
+    return true;
+  } catch (err) {
+    log.warn(`Telegram setWebhook failed: ${err instanceof Error ? err.message : String(err)}. Updates may not reach ${webhookUrl}.`);
+    return false;
+  }
+}
+
+/**
+ * Long polling is only for bots without a webhook. Telegram refuses getUpdates
+ * while a webhook is active, so polling would fail on every round.
+ */
+export function shouldPollBot(env: { telegramMode: string; telegramWebhookUrl?: string }): boolean {
+  return env.telegramMode === 'bot' && !env.telegramWebhookUrl;
+}
+
+/**
  * Long polling loop. Starts at once and stops when `signal` aborts. Errors are
  * logged and the loop waits a moment, so a network blip does not kill the bot.
  */
