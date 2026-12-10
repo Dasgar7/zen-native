@@ -10,6 +10,10 @@ workflows:
         BUNDLE_ID: ai.zen.app
         EXPO_PUBLIC_API_BASE_URL: https://zen-auth-r6tc.onrender.com
     scripts:
+      - name: Write .env
+        script: |
+          echo "EXPO_PUBLIC_API_BASE_URL=$EXPO_PUBLIC_API_BASE_URL" > .env
+          cat .env
       - name: Install dependencies
         script: npm install --no-audit --no-fund
       - name: Generate iOS project
@@ -19,6 +23,9 @@ workflows:
       - name: Build unsigned app
         script: |
           set -e
+          set -o allexport
+          source ../.env
+          set +o allexport
           xcodebuild \
             -workspace ios/Zen.xcworkspace \
             -scheme Zen \
@@ -50,6 +57,10 @@ workflows:
       vars:
         EXPO_PUBLIC_API_BASE_URL: https://zen-auth-r6tc.onrender.com
     scripts:
+      - name: Write .env
+        script: |
+          echo "EXPO_PUBLIC_API_BASE_URL=$EXPO_PUBLIC_API_BASE_URL" > .env
+          cat .env
       - name: Install dependencies
         script: npm install --no-audit --no-fund
       - name: Generate Android project
