@@ -18,6 +18,12 @@ import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, ty
 import { Markdown } from './src/Markdown';
 import { AuthScreen } from './src/AuthScreen';
 import { AuthProvider, useAuth } from './src/auth';
+import { SettingsScreen } from './src/Settings';
+import { ToolsScreen } from './src/Tools';
+import { Onboarding } from './src/Onboarding';
+import { PhoneAuth } from './src/PhoneAuth';
+import { ThemeProvider, useTheme } from './src/theme';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from './src/api';
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
@@ -143,11 +149,19 @@ function greeting(name: string) {
 }
 
 export default function App() {
-  return <SafeAreaProvider><AuthProvider><Root /></AuthProvider></SafeAreaProvider>;
+  return (
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <AuthProvider><Root /></AuthProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
+  );
 }
 
 function Root() {
   const { status, session } = useAuth();
+  const { scheme } = useTheme();
+  const barStyle = scheme === 'dark' ? 'light-content' : 'dark-content';
   const ready = status !== 'loading';
 
   // Keep the splash up until the session check is done and the first screen
@@ -161,7 +175,7 @@ function Root() {
   // The black view sits under the splash, so there is no white frame.
   if (!ready) return <View style={styles.boot}><StatusBar barStyle="light-content" /></View>;
   return <>
-    <StatusBar barStyle="light-content" />
+    <StatusBar barStyle={barStyle} />
     {session ? <ZenApp key={session.user.id} session={session} /> : <AuthScreen />}
   </>;
 }
@@ -170,6 +184,36 @@ function ZenApp({ session }: { session: Session }) {
   const insets = useSafeAreaInsets();
   const { width: screenW, height: screenH } = useWindowDimensions();
   const { signOut: endSession } = useAuth();
+  const { c } = useTheme();
+
+  // ---- Settings and Tools pages slide in from the right ----
+  const [page, setPage] = useState<'chat' | 'settings' | 'tools'>('chat');
+  const [pageVisible, setPageVisible] = useState(false);
+  const pageX = useRef(new Animated.Value(screenW)).current;
+  const [phoneFlow, setPhoneFlow] = useState(false);
+  const openPage = useCallback((next: 'settings' | 'tools') => {
+    pageX.setValue(screenW);
+    setPage(next);
+    setPageVisible(true);
+    Animated.timing(pageX, { toValue: 0, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [pageX, screenW]);
+  const closePage = useCallback(() => {
+    Animated.timing(pageX, { toValue: screenW, duration: 240, easing: Easing.in(Easing.cubic), useNativeDriver: true })
+      .start(({ finished }) => { if (finished) { setPageVisible(false); setPage('chat'); } });
+  }, [pageX, screenW]);
+
+  // ---- "Make it yours" shows once per account ----
+  const [onboard, setOnboard] = useState<'unknown' | 'show' | 'hidden'>('unknown');
+  useEffect(() => {
+    AsyncStorage.getItem(`zen.onboarded.${session.user.id}`)
+      .then(value => setOnboard(value ? 'hidden' : 'show'))
+      .catch(() => setOnboard('hidden'));
+  }, [session.user.id]);
+  const finishOnboarding = useCallback(() => {
+    AsyncStorage.setItem(`zen.onboarded.${session.user.id}`, '1').catch(() => undefined);
+    setOnboard('hidden');
+  }, [session.user.id]);
+
   const nameParts = (session.user.name || '').trim();
   const fullName: string = nameParts || session.user.email?.split('@')[0] || session.user.phone || 'You';
   const firstName = nameParts ? nameParts.split(' ')[0] : '';
@@ -379,11 +423,6 @@ function ZenApp({ session }: { session: Session }) {
     setAtBottom(contentSize.height - contentOffset.y - layoutMeasurement.height < 120);
   };
 
-  const signOut = () => Alert.alert('Sign out of Zen?', undefined, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Sign out', style: 'destructive', onPress: () => { stopStream(); endSession().catch(() => undefined); } },
-  ]);
-
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return threads.filter(t => !q || (t.title || '').toLowerCase().includes(q));
@@ -437,9 +476,9 @@ function ZenApp({ session }: { session: Session }) {
   };
 
   return (
-    <View style={styles.root} {...pan.panHandlers}>
+    <View style={[styles.root, { backgroundColor: c.bg }]} {...pan.panHandlers}>
       {/* Sidebar */}
-      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, opacity: drawerFade, transform: [{ translateX: drawerShift }] }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, opacity: drawerFade, backgroundColor: c.panel, transform: [{ translateX: drawerShift }] }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
         <View style={styles.drawerHeader}>
           {searching ? (
             <View style={styles.searchField}>
@@ -449,16 +488,20 @@ function ZenApp({ session }: { session: Session }) {
             </View>
           ) : (
             <>
-              <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={styles.drawerTitle}>Zen</Text></View>
+              <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={[styles.drawerTitle, { color: c.text }]}>Zen</Text></View>
               <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} onPress={() => setSearching(true)} />
             </>
           )}
         </View>
         <Pressable onPress={newChat} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]}>
-          <Icon name="square.and.pencil" glyph="✎" size={19} color="#F4F4F5" />
-          <Text style={styles.drawerNewText}>New chat</Text>
+          <Icon name="square.and.pencil" glyph="✎" size={19} color={c.text} />
+          <Text style={[styles.drawerNewText, { color: c.text }]}>New chat</Text>
         </Pressable>
-        <Text style={styles.drawerSection}>Chats</Text>
+        <Pressable onPress={() => { tap(); openPage('tools'); }} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]} accessibilityLabel="Tools">
+          <Icon name="square.grid.2x2" glyph="▦" size={18} color={c.text} />
+          <Text style={[styles.drawerNewText, { color: c.text }]}>Tools</Text>
+        </Pressable>
+        <Text style={[styles.drawerSection, { color: c.sub }]}>Chats</Text>
         <FlatList
           data={filtered}
           keyExtractor={t => t.id}
@@ -470,28 +513,28 @@ function ZenApp({ session }: { session: Session }) {
           renderItem={({ item }) => (
             <Pressable onPress={() => openThread(item.id)} onLongPress={() => threadActions(item)} delayLongPress={350} style={({ pressed }) => [styles.chatRow, item.id === currentId && styles.chatRowActive, pressed && styles.chatRowPressed]}>
               {item.is_pinned ? <Icon name="pin.fill" glyph="📌" size={14} color="#A1A1AA" /> : null}
-              <Text style={styles.chatRowText} numberOfLines={1}>{item.title || 'New chat'}</Text>
+              <Text style={[styles.chatRowText, { color: c.text }]} numberOfLines={1}>{item.title || 'New chat'}</Text>
             </Pressable>
           )}
         />
-        <Pressable onPress={signOut} style={({ pressed }) => [styles.profileRow, pressed && styles.chatRowPressed]} accessibilityLabel="Account">
+        <Pressable onPress={() => { tap(); openPage('settings'); }} style={({ pressed }) => [styles.profileRow, pressed && styles.chatRowPressed]} accessibilityLabel="Settings">
           {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback]}><Text style={styles.avatarLetter}>{avatarLetter}</Text></View>}
           <View style={{ flex: 1 }}>
-            <Text style={styles.profileName} numberOfLines={1}>{fullName}</Text>
-            <Text style={styles.profileEmail} numberOfLines={1}>{session.user.phone || session.user.email || 'Signed in'}</Text>
+            <Text style={[styles.profileName, { color: c.text }]} numberOfLines={1}>{fullName}</Text>
+            <Text style={[styles.profileEmail, { color: c.sub }]} numberOfLines={1}>{session.user.phone || session.user.email || 'Signed in'}</Text>
           </View>
-          <Icon name="rectangle.portrait.and.arrow.right" glyph="⎋" size={17} color="#8E8E93" />
+          <Icon name="gearshape" glyph="⚙" size={17} color={c.sub} />
         </Pressable>
       </Animated.View>
 
       {/* Main */}
-      <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
+      <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
             <GlassHeaderButton size={48} label="Open chats" onPress={() => setDrawer(!openRef.current)}>
               <MenuGlyph size={22} />
             </GlassHeaderButton>
-            <Text style={styles.headerTitle} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+            <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
             <GlassHeaderButton size={48} label="New chat" onPress={newChat}>
               <ComposeGlyph size={22} />
             </GlassHeaderButton>
@@ -507,8 +550,8 @@ function ZenApp({ session }: { session: Session }) {
                 <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                   {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
                     <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
-                    <Text style={styles.heroTitle}>{greeting(firstName)}</Text>
-                    <Text style={styles.heroSub}>What’s on your mind?</Text>
+                    <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
+                    <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
                   </>}
                 </ScrollView>
               ) : (
@@ -535,7 +578,7 @@ function ZenApp({ session }: { session: Session }) {
 
               {/* Message bar, pinned to the bottom */}
               <View style={styles.composerWrap}>
-                <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
+                <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}>
                   <View style={styles.barRow}>
                     <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
                       <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
@@ -549,10 +592,10 @@ function ZenApp({ session }: { session: Session }) {
                       onFocus={() => grow(1)}
                       onBlur={() => grow(0)}
                       placeholder="Ask Zen"
-                      placeholderTextColor="#8E8E93"
+                      placeholderTextColor={c.sub}
                       multiline
                       maxLength={20000}
-                      style={styles.input}
+                      style={[styles.input, { color: c.text }]}
                       keyboardAppearance="dark"
                       accessibilityLabel="Message Zen"
                     />
@@ -605,6 +648,29 @@ function ZenApp({ session }: { session: Session }) {
           </ScrollView>
         </View>
       </Modal>
+
+      {/* Settings and Tools slide in from the right */}
+      {pageVisible ? (
+        <Animated.View style={[styles.page, { backgroundColor: c.bg, transform: [{ translateX: pageX }] }]}>
+          {page === 'settings' ? (
+            <SettingsScreen
+              onClose={closePage}
+              onSignOut={() => { stopStream(); endSession().catch(() => undefined); }}
+              onChangePhone={() => setPhoneFlow(true)}
+            />
+          ) : (
+            <ToolsScreen onClose={closePage} />
+          )}
+        </Animated.View>
+      ) : null}
+
+      {phoneFlow ? (
+        <View style={styles.page}>
+          <PhoneAuth onCancel={() => setPhoneFlow(false)} />
+        </View>
+      ) : null}
+
+      {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
     </View>
   );
 }
@@ -615,6 +681,7 @@ const styles = StyleSheet.create({
   main: { flex: 1, backgroundColor: '#0B0B0B', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
   safe: { flex: 1 },
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' },
+  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
   glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
