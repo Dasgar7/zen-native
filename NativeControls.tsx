@@ -1,5 +1,7 @@
 import React from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { BlurView } from 'expo-blur';
+import Svg, { Path, Rect } from 'react-native-svg';
 import { Host, Button, Menu } from '@expo/ui/swift-ui';
 import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod } from '@expo/ui/swift-ui/modifiers';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
@@ -115,24 +117,26 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   );
 }
 
-/** Round send button (fixed square frame, ChatGPT-style). Turns into a Stop button while Zen is replying. */
-export function SendButton({ onPress, onStop, isDisabled, busy, size = 40, accent = '#00B33C' }: {
+/** Round send button on frosted glass. Turns into a Stop button while Zen is replying. */
+export function SendButton({ onPress, onStop, isDisabled, busy, size = 44, accent = '0,179,60' }: {
   onPress: () => void; onStop?: () => void; isDisabled?: boolean; busy?: boolean; size?: number; accent?: string;
 }) {
   const off = !busy && isDisabled;
-  const bg = busy ? '#F4F4F5' : isDisabled ? '#2E2E32' : accent;
-  const frame: ViewStyle = { width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: bg };
-  const color = busy ? '#0B0B0B' : isDisabled ? '#6E6E73' : '#FFFFFF';
-  const iconSize = Math.round(size * (busy ? 0.36 : 0.46));
-  const name = busy ? 'stop.fill' : 'arrow.up';
+  const r = size / 2;
+  const frame: ViewStyle = { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' };
+  // Soft translucent green over the glass only when there is text to send.
+  const tintBg = busy ? 'rgba(255,255,255,0.16)' : isDisabled ? 'transparent' : `rgba(${accent},0.32)`;
+  const color = isDisabled && !busy ? 'rgba(255,255,255,0.45)' : '#FFFFFF';
   return (
     <Pressable onPress={() => { if (off) return; tap(); if (busy) onStop?.(); else onPress(); }} disabled={off} accessibilityRole="button" accessibilityLabel={busy ? 'Stop' : 'Send message'} accessibilityState={{ disabled: !!off }} hitSlop={8}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: size / 2, transform: [{ scale: pressed && !off ? 0.92 : 1 }] }]}>
-      <View style={frame}>
-        {isIOS
-          ? <SymbolView name={name as any} size={iconSize} weight="bold" tintColor={color} />
-          : <Text style={{ color, fontSize: iconSize + 4, fontWeight: '700', lineHeight: iconSize + 8, textAlign: 'center' }}>{busy ? '■' : '↑'}</Text>}
-      </View>
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed && !off ? 0.7 : 1 }]}>
+      <BlurView tint="dark" intensity={60} style={[frame, { borderRadius: r, backgroundColor: tintBg }]}>
+        <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24" fill="none">
+          {busy
+            ? <Rect x="7" y="7" width="10" height="10" rx="2" fill={color} />
+            : <Path d="M12 19V5M6 11l6-6 6 6" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />}
+        </Svg>
+      </BlurView>
     </Pressable>
   );
 }
