@@ -9,6 +9,7 @@ import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
+import * as SplashScreen from 'expo-splash-screen';
 import { GlassCircleButton, SendButton, type ChatMode } from './NativeControls';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
@@ -38,7 +39,18 @@ export default function App() {
 
 function Root() {
   const { status, session } = useAuth();
-  if (status === 'loading') return <View style={styles.boot}><StatusBar barStyle="light-content" /><Image source={require('./assets/logo.png')} style={{ width: 56, height: 56 }} /></View>;
+  const ready = status !== 'loading';
+
+  // Keep the splash up until the session check is done and the first screen
+  // is on screen. Then it fades out over 250 ms.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => { SplashScreen.hideAsync().catch(() => undefined); }, 0);
+    return () => clearTimeout(timer);
+  }, [ready]);
+
+  // The black view sits under the splash, so there is no white frame.
+  if (!ready) return <View style={styles.boot}><StatusBar barStyle="light-content" /></View>;
   return <>
     <StatusBar barStyle="light-content" />
     {session ? <ZenApp key={session.user.id} session={session} /> : <AuthScreen />}
@@ -74,14 +86,15 @@ function ZenApp({ session }: { session: Session }) {
 
   // ---- Message bar motion: rests as a pill, grows when the keyboard opens ----
   const expand = useRef(new Animated.Value(0)).current;
-  const barIn = useRef(new Animated.Value(0)).current;
   const grow = useCallback((to: number) => {
     Animated.timing(expand, { toValue: to, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
   }, [expand]);
-  // The bar rises into place when the chat screen mounts.
+  // The content and the bar fade in and settle up by 12 points on mount.
+  const fade = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    Animated.timing(barIn, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-  }, [barIn]);
+    Animated.timing(fade, { toValue: 1, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [fade]);
+  const settle = fade.interpolate({ inputRange: [0, 1], outputRange: [12, 0], extrapolate: 'clamp' });
   // The keyboard opening or closing also grows or shrinks the bar.
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -95,7 +108,6 @@ function ZenApp({ session }: { session: Session }) {
   const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
   const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
   const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, 40], extrapolate: 'clamp' });
-  const barLift = barIn.interpolate({ inputRange: [0, 1], outputRange: [24, 0] });
 
   const loadThreads = useCallback(async () => {
     const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
@@ -363,42 +375,77 @@ function ZenApp({ session }: { session: Session }) {
             </Pressable>
           </View>
 
-          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
-            {messages.length === 0 ? (
-              <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-                {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
-                  <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
-                  <Text style={styles.heroTitle}>{greeting(firstName)}</Text>
-                  <Text style={styles.heroSub}>What’s on your mind?</Text>
-                </>}
-              </ScrollView>
-            ) : (
-              <View style={{ flex: 1 }}>
-                <FlatList
-                  ref={listRef}
-                  data={messages}
-                  keyExtractor={m => m.id}
-                  renderItem={renderMessage}
-                  contentContainerStyle={styles.messageList}
-                  keyboardDismissMode="interactive"
-                  keyboardShouldPersistTaps="handled"
-                  onScroll={onScroll}
-                  scrollEventThrottle={32}
-                  onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
-                />
-                {!atBottom ? (
-                  <View style={styles.scrollDownWrap} pointerEvents="box-none">
-                    <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
-                  </View>
-                ) : null}
-              </View>
-            )}
+          <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
+            <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
+              {messages.length === 0 ? (
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+                  {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
+                    <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
+                    <Text style={styles.heroTitle}>{greeting(firstName)}</Text>
+                    <Text style={styles.heroSub}>What’s on your mind?</Text>
+                  </>}
+                </ScrollView>
+              ) : (
+                <View style={{ flex: 1 }}>
+                  <FlatList
+                    ref={listRef}
+                    data={messages}
+                    keyExtractor={m => m.id}
+                    renderItem={renderMessage}
+                    contentContainerStyle={styles.messageList}
+                    keyboardDismissMode="interactive"
+                    keyboardShouldPersistTaps="handled"
+                    onScroll={onScroll}
+                    scrollEventThrottle={32}
+                    onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
+                  />
+                  {!atBottom ? (
+                    <View style={styles.scrollDownWrap} pointerEvents="box-none">
+                      <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
+                    </View>
+                  ) : null}
+                </View>
+              )}
 
-            {/* Message bar, pinned to the bottom */}
-            <Animated.View style={[styles.composerWrap, { opacity: barIn, transform: [{ translateY: barLift }] }]}>
-              <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
-                <View style={styles.barRow}>
-                  <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center' }} pointerEvents="box-none">
+              {/* Message bar, pinned to the bottom */}
+              <View style={styles.composerWrap}>
+                <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
+                  <View style={styles.barRow}>
+                    <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center' }} pointerEvents="box-none">
+                      <Pressable
+                        onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
+                        style={styles.roundPlus}
+                        accessibilityRole="button"
+                        accessibilityLabel="Options"
+                        hitSlop={4}
+                      >
+                        <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
+                      </Pressable>
+                    </Animated.View>
+                    <TextInput
+                      ref={inputRef}
+                      value={draft}
+                      onChangeText={setDraft}
+                      onFocus={() => grow(1)}
+                      onBlur={() => grow(0)}
+                      placeholder="Ask Zen"
+                      placeholderTextColor="#8E8E93"
+                      multiline
+                      maxLength={20000}
+                      style={styles.input}
+                      keyboardAppearance="dark"
+                      accessibilityLabel="Message Zen"
+                    />
+                    <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
+                      <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
+                        <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
+                      </Pressable>
+                      <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundVoice} accessibilityRole="button" accessibilityLabel="Speak to Zen" hitSlop={4}>
+                        <Icon name="waveform" glyph="◍" size={16} color="#FFFFFF" />
+                      </Pressable>
+                    </Animated.View>
+                  </View>
+                  <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
                     <Pressable
                       onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
                       style={styles.roundPlus}
@@ -408,49 +455,16 @@ function ZenApp({ session }: { session: Session }) {
                     >
                       <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
                     </Pressable>
-                  </Animated.View>
-                  <TextInput
-                    ref={inputRef}
-                    value={draft}
-                    onChangeText={setDraft}
-                    onFocus={() => grow(1)}
-                    onBlur={() => grow(0)}
-                    placeholder="Ask Zen"
-                    placeholderTextColor="#8E8E93"
-                    multiline
-                    maxLength={20000}
-                    style={styles.input}
-                    keyboardAppearance="dark"
-                    accessibilityLabel="Message Zen"
-                  />
-                  <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
                     <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
                       <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
                     </Pressable>
-                    <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundVoice} accessibilityRole="button" accessibilityLabel="Speak to Zen" hitSlop={4}>
-                      <Icon name="waveform" glyph="◍" size={16} color="#FFFFFF" />
-                    </Pressable>
+                    <View style={{ flex: 1 }} />
+                    <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={36} />
                   </Animated.View>
-                </View>
-                <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                  <Pressable
-                    onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
-                    style={styles.roundPlus}
-                    accessibilityRole="button"
-                    accessibilityLabel="Options"
-                    hitSlop={4}
-                  >
-                    <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
-                  </Pressable>
-                  <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
-                    <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
-                  </Pressable>
-                  <View style={{ flex: 1 }} />
-                  <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={36} />
                 </Animated.View>
-              </Animated.View>
-            </Animated.View>
-          </KeyboardAvoidingView>
+              </View>
+            </KeyboardAvoidingView>
+          </Animated.View>
         </SafeAreaView>
         <Animated.View pointerEvents={drawerOpen ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
@@ -482,7 +496,7 @@ function ZenApp({ session }: { session: Session }) {
 }
 
 const styles = StyleSheet.create({
-  boot: { flex: 1, backgroundColor: '#0B0B0B', alignItems: 'center', justifyContent: 'center' },
+  boot: { flex: 1, backgroundColor: '#000000' },
   root: { flex: 1, backgroundColor: '#0B0B0B' },
   main: { flex: 1, backgroundColor: '#0B0B0B', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
   safe: { flex: 1 },
