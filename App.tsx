@@ -345,6 +345,7 @@ function ZenApp({ session }: { session: Session }) {
           <Icon name="square.and.pencil" glyph="✎" size={19} color="#F4F4F5" />
           <Text style={styles.drawerNewText}>New chat</Text>
         </Pressable>
+        <Text style={styles.drawerSection}>Chats</Text>
         <FlatList
           data={filtered}
           keyExtractor={t => t.id}
