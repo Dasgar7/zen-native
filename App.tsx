@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
   Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
-  type NativeScrollEvent, type NativeSyntheticEvent,
+  type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -10,6 +10,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
+import { BlurView } from 'expo-blur';
+import Svg, { Path } from 'react-native-svg';
 import { GlassCircleButton, SendButton, type ChatMode } from './NativeControls';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
@@ -25,6 +27,79 @@ const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; glyph: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={name as any} size={size} tintColor={color} />;
   return <Text style={{ color, fontSize: size - 2, width: size + 2, textAlign: 'center' }}>{glyph}</Text>;
+}
+
+// ---- Line icons (menu, new chat, plus, mic, wave) ----
+const stroke = (color: string) => ({ stroke: color, strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
+
+function MenuGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M4 7h16" {...stroke(color)} />
+      <Path d="M4 12h16" {...stroke(color)} />
+      <Path d="M4 17h16" {...stroke(color)} />
+    </Svg>
+  );
+}
+
+function ComposeGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" {...stroke(color)} />
+      <Path d="M18.375 2.625a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4Z" {...stroke(color)} />
+    </Svg>
+  );
+}
+
+function PlusGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 5v14" {...stroke(color)} />
+      <Path d="M5 12h14" {...stroke(color)} />
+    </Svg>
+  );
+}
+
+function MicGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z" {...stroke(color)} />
+      <Path d="M5 11a7 7 0 0 0 14 0" {...stroke(color)} />
+      <Path d="M12 18v3" {...stroke(color)} />
+    </Svg>
+  );
+}
+
+function WaveGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M3.5 11v2" {...stroke(color)} />
+      <Path d="M7.5 8v8" {...stroke(color)} />
+      <Path d="M11.5 5v14" {...stroke(color)} />
+      <Path d="M15.5 8v8" {...stroke(color)} />
+      <Path d="M19.5 11v2" {...stroke(color)} />
+    </Svg>
+  );
+}
+
+/** Round frosted-glass button: blurred dark disk, hairline edge, white icon. */
+function GlassCircle({ size, label, onPress, children, style }: {
+  size: number; label: string; onPress: () => void; children: React.ReactNode; style?: StyleProp<ViewStyle>;
+}) {
+  const r = size / 2;
+  return (
+    <Pressable
+      onPress={() => { tap(); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.7 : 1 }, style]}
+    >
+      <BlurView tint="dark" intensity={60} style={[styles.glassDisk, { borderRadius: r }]}>
+        {children}
+      </BlurView>
+    </Pressable>
+  );
 }
 
 function greeting(name: string) {
@@ -107,11 +182,11 @@ function ZenApp({ session }: { session: Session }) {
     return () => { show.remove(); hide.remove(); };
   }, [grow]);
   // Keep the grown bar fully visible above the keyboard. On a short screen it
-  // shrinks to 88 instead of 96.
+  // shrinks to 88 instead of 100.
   const grownBar = useMemo(() => {
-    if (!keyboardHeight || !headerHeight) return 96;
+    if (!keyboardHeight || !headerHeight) return 100;
     const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
-    return room >= 96 ? 96 : 88;
+    return room >= 100 ? 100 : 88;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
   const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [56, grownBar], extrapolate: 'clamp' });
   const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 22], extrapolate: 'clamp' });
@@ -375,13 +450,13 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.main, { transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
-            <Pressable onPress={() => { tap(); setDrawer(!openRef.current); }} style={styles.headerCircle} accessibilityRole="button" accessibilityLabel="Open chats">
-              <Icon name="line.3.horizontal" glyph="☰" size={20} />
-            </Pressable>
+            <GlassCircle size={48} label="Open chats" onPress={() => setDrawer(!openRef.current)}>
+              <MenuGlyph size={22} />
+            </GlassCircle>
             <Text style={styles.headerTitle} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-            <Pressable onPress={() => { newChat(); }} style={styles.headerCircle} accessibilityRole="button" accessibilityLabel="New chat">
-              <Icon name="square.and.pencil" glyph="✎" size={19} />
-            </Pressable>
+            <GlassCircle size={48} label="New chat" onPress={newChat}>
+              <ComposeGlyph size={22} />
+            </GlassCircle>
           </View>
 
           <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
@@ -425,15 +500,9 @@ function ZenApp({ session }: { session: Session }) {
                 <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
                   <View style={styles.barRow}>
                     <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center' }} pointerEvents="box-none">
-                      <Pressable
-                        onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
-                        style={styles.roundPlus}
-                        accessibilityRole="button"
-                        accessibilityLabel="Options"
-                        hitSlop={4}
-                      >
-                        <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
-                      </Pressable>
+                      <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
+                        <PlusGlyph size={22} />
+                      </GlassCircle>
                     </Animated.View>
                     <TextInput
                       ref={inputRef}
@@ -450,29 +519,23 @@ function ZenApp({ session }: { session: Session }) {
                       accessibilityLabel="Message Zen"
                     />
                     <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
-                      <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
-                        <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
-                      </Pressable>
-                      <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundVoice} accessibilityRole="button" accessibilityLabel="Speak to Zen" hitSlop={4}>
-                        <Icon name="waveform" glyph="◍" size={16} color="#FFFFFF" />
-                      </Pressable>
+                      <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                        <MicGlyph size={22} />
+                      </GlassCircle>
+                      <GlassCircle size={44} label="Speak to Zen" onPress={() => inputRef.current?.focus()}>
+                        <WaveGlyph size={22} />
+                      </GlassCircle>
                     </Animated.View>
                   </View>
                   <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                    <Pressable
-                      onPress={() => { tap(); setMode(mode === 'fast' ? 'thinking' : 'fast'); }}
-                      style={styles.roundPlus}
-                      accessibilityRole="button"
-                      accessibilityLabel="Options"
-                      hitSlop={4}
-                    >
-                      <Icon name="plus" glyph="＋" size={19} color="#F4F4F5" />
-                    </Pressable>
-                    <Pressable onPress={() => { tap(); inputRef.current?.focus(); }} style={styles.roundGhost} accessibilityRole="button" accessibilityLabel="Voice input" hitSlop={4}>
-                      <Icon name="mic.fill" glyph="🎤" size={18} color="#F4F4F5" />
-                    </Pressable>
+                    <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
+                      <PlusGlyph size={22} />
+                    </GlassCircle>
+                    <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                      <MicGlyph size={22} />
+                    </GlassCircle>
                     <View style={{ flex: 1 }} />
-                    <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={36} />
+                    <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={44} />
                   </Animated.View>
                 </Animated.View>
               </View>
@@ -515,8 +578,8 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' },
 
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 10 },
-  headerCircle: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
+  glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
   headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
 
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
@@ -541,12 +604,9 @@ const styles = StyleSheet.create({
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
   composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
-  bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, overflow: 'hidden' },
-  barRow: { flexDirection: 'row', alignItems: 'center', height: 40 },
+  bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
   barSecond: { overflow: 'hidden', gap: 4 },
-  roundPlus: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
-  roundGhost: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
-  roundVoice: { width: 36, height: 36, borderRadius: 18, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingHorizontal: 10, paddingTop: 0, paddingBottom: 0 },
 
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
