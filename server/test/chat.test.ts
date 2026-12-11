@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildApp } from '../src/app.js';
+import { readEnv } from '../src/env.js';
+import { UserStore } from '../src/store.js';
+import { signSession } from '../src/token.js';
+import { buildContents, systemPrompt } from '../src/chat.js';
+
+const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+const sse = (chunks: string[]) => new ReadableStream<Uint8Array>({
+  start(controller) {
+    const encoder = new TextEncoder();
+    for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+    controller.close();
+  },
+});
+
+/** A fake Gemini that streams two text pieces and one thought piece. */
+const fakeGemini = (calls: Array<{ url: string; body: any }>): typeof fetch => (async (input: any, init: any) => {
+  calls.push({ url: String(input), body: JSON.parse(String(init.body)) });
+  return new Response(sse([
+    'data: {"candidates":[{"content":{"parts":[{"text":"I am ","thought":false}]}}]}\n\n',
+    'data: {"candidates":[{"content":{"parts":[{"text":"secret thought","thought":true}]}}]}\n\n',
+    'data: {"candidates":[{"content":{"parts":[{"text":"Zen."}]},"finishReason":"STOP"}]}\n\n',
+  ]), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}) as unknown as typeof fetch;
+
+async function harness(key: string | undefined, geminiFetch?: typeof fetch) {
+  const dir = await mkdtemp(join(tmpdir(), 'zen-chat-'));
+  const env = readEnv(
+    { SESSION_SECRET: 'test-secret-please-change', DATA_DIR: dir } as NodeJS.ProcessEnv,
+    { dataDir: dir, sessionSecret: 'test-secret-please-change', telegramMode: 'dev', googleClientIds: [], geminiApiKey: key ?? '' },
+  );
+  const store = new UserStore(dir);
+  const app = buildApp({ env, store, log: QUIET, ...(geminiFetch ? { geminiFetch } : {}) });
+  const address = await app.listen({ port: 0, host: '127.0.0.1' });
+  return { app, store, env, base: address };
+}
+
+const userWith = (store: UserStore) => store.create({ providers: ['phone'], phone: '+14155550123', name: 'Ada' });
+
+const chatBody = {
+  messages: [
+    { id: '1', role: 'user', parts: [{ type: 'text', text: 'Hi, who are you?' }] },
+    { id: '2', role: 'assistant', parts: [{ type: 'text', text: 'I am Zen.' }] },
+    { id: '3', role: 'user', parts: [{ type: 'text', text: '   ' }] },
+    { id: '4', role: 'user', parts: [{ type: 'text', text: 'Say it again.' }] },
+  ],
+  threadId: 'test',
+  mode: 'instant',
+};
+
+test('buildContents maps roles, merges turns and drops empty text', () => {
+  const contents = buildContents(chatBody.messages);
+  assert.deepEqual(contents, [
+    { role: 'user', parts: [{ text: 'Hi, who are you?' }] },
+    { role: 'model', parts: [{ text: 'I am Zen.' }] },
+    { role: 'user', parts: [{ text: 'Say it again.' }] },
+  ]);
+  assert.deepEqual(buildContents([{ role: 'assistant', parts: [{ type: 'text', text: 'orphan' }] }]), []);
+});
+
+test('the system prompt uses the name and the Zen voice', () => {
+  const prompt = systemPrompt('Ada');
+  assert.match(prompt, /You are Zen/);
+  assert.match(prompt, /Ada/);
+  assert.match(prompt, /short and clear/);
+});
+
+test('POST /api/chat streams text deltas from Gemini', async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const h = await harness('test-key', fakeGemini(calls));
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /text\/event-stream/);
+    const text = await res.text();
+
+    assert.match(text, /data: \{"type":"text-delta","delta":"I am "\}/);
+    assert.match(text, /data: \{"type":"text-delta","delta":"Zen\."\}/);
+    assert.doesNotMatch(text, /secret thought/, 'thought parts stay out of the answer');
+    assert.match(text, /data: \[DONE\]\n\n$/);
+
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]!.url, /models\/gemini-3\.5-flash-lite:streamGenerateContent\?alt=sse/);
+    assert.match(calls[0]!.url, /key=test-key/);
+    assert.match(calls[0]!.body.systemInstruction.parts[0].text, /Ada/);
+    assert.deepEqual(calls[0]!.body.contents, buildContents(chatBody.messages));
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('mode think uses the bigger model', async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const h = await harness('test-key', fakeGemini(calls));
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ ...chatBody, mode: 'think' }),
+    }).then(res => res.text());
+    assert.match(calls[0]!.url, /models\/gemini-3\.5-flash:stream/);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('a Google failure becomes one error event, not the raw error', async () => {
+  const failing = (async () => new Response(JSON.stringify({ error: { status: 'INVALID_ARGUMENT', message: 'bad key' } }), { status: 400 })) as unknown as typeof fetch;
+  const h = await harness('test-key', failing);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /data: \{"type":"error","errorText":"Zen could not answer. Please try again."\}/);
+    assert.match(text, /data: \[DONE\]/);
+    assert.doesNotMatch(text, /bad key/);
+    assert.doesNotMatch(text, /INVALID_ARGUMENT/);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('POST /api/chat needs a session', async () => {
+  const h = await harness('test-key', fakeGemini([]));
+  try {
+    const noToken = await fetch(`${h.base}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(chatBody) });
+    assert.equal(noToken.status, 401);
+    assert.equal(((await noToken.json()) as { error: string }).error, 'Sign in first.');
+
+    const badToken = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer nope' },
+      body: JSON.stringify(chatBody),
+    });
+    assert.equal(badToken.status, 401);
+    assert.equal(((await badToken.json()) as { error: string }).error, 'Your session expired. Sign in again.');
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('without a key the server still starts and chat says it is not configured', async () => {
+  const h = await harness(undefined);
+  try {
+    const health = await fetch(`${h.base}/health`);
+    assert.equal(health.status, 200);
+    assert.equal(((await health.json()) as { chatConfigured: boolean }).chatConfigured, false);
+
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    assert.equal(res.status, 503);
+    assert.equal(((await res.json()) as { error: string }).error, 'Chat is not configured yet.');
+  } finally {
+    await h.app.close();
+  }
+});
