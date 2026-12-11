@@ -1,0 +1,5 @@
+appId: ai.zen.app
+---
+# Step 3: open the Tools page from the sidebar.
+- tapOn: "Tools"
+- waitForAnimationToEnd

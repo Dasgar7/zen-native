@@ -1,0 +1,6 @@
+appId: ai.zen.app
+---
+# Step 2: open the sidebar with the round menu button at the top left.
+- tapOn:
+    point: "11%,8%"
+- waitForAnimationToEnd

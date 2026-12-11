@@ -74,6 +74,9 @@ workflows:
       java: 17
       vars:
         BUNDLE_ID: ai.zen.app
+        # Preview session: this build starts signed in, so the flow can reach
+        # the chat, the sidebar, the Tools page and the open message bar.
+        EXPO_PUBLIC_PREVIEW_SESSION: "1"
     scripts:
       - name: Install dependencies
         script: npm install --no-audit --no-fund
@@ -126,25 +129,49 @@ workflows:
           maestro --version || echo "FAIL: Maestro does not run on this machine"
       - name: Take screenshots with Maestro
         script: |
+          set +e
           export PATH="$HOME/.maestro/bin:$PATH"
-          mkdir -p screenshots
+          SHOTS="$PWD/screenshots"
+          mkdir -p "$SHOTS"
           DEVICE=$(cat sim-udid.txt 2>/dev/null || true)
-          if command -v maestro >/dev/null 2>&1; then
-            if [ -n "$DEVICE" ]; then
-              maestro test --device "$DEVICE" .maestro/shots.yaml || echo "FAIL: the Maestro flow stopped early"
+
+          # Every screenshot goes to an explicit absolute path.
+          shot() {
+            if xcrun simctl io booted screenshot "$SHOTS/$1"; then
+              echo "SAVED: $SHOTS/$1"
             else
-              maestro test .maestro/shots.yaml || echo "FAIL: the Maestro flow stopped early"
+              echo "FAIL: screenshot $1 was not saved"
             fi
-          else
-            echo "FAIL: Maestro is not installed, so no screenshots were taken"
-          fi
-          # Maestro writes the PNGs next to the flow, or in the working folder.
-          find . -name "shot-*.png" -not -path "./node_modules/*" -not -path "./screenshots/*" -exec cp {} screenshots/ \; 2>/dev/null || true
+          }
+          # Each flow only drives the app; the workflow takes the picture.
+          flow() {
+            if ! command -v maestro >/dev/null 2>&1; then
+              echo "FAIL: Maestro is not installed, so $1 did not run"
+              return
+            fi
+            if [ -n "$DEVICE" ]; then
+              maestro test --device "$DEVICE" ".maestro/$1" || echo "FAIL: the flow $1 stopped early"
+            else
+              maestro test ".maestro/$1" || echo "FAIL: the flow $1 stopped early"
+            fi
+          }
+
+          flow shots.yaml
+          shot shot-1-home.png
+
+          flow sidebar.yaml
+          shot shot-2-sidebar.png
+
+          flow tools.yaml
+          shot shot-3-tools.png
+
+          flow bar.yaml
+          shot shot-4-bar-open.png
+
+          # Any PNG Maestro wrote itself also goes into the artefacts folder.
+          find . -name "shot-*.png" -not -path "./node_modules/*" -not -path "./screenshots/*" -exec cp {} "$SHOTS/" \; 2>/dev/null
           echo "--- screenshots ---"
-          ls -la screenshots || echo "FAIL: no screenshots were written"
+          ls -la "$SHOTS" || echo "FAIL: no screenshots were written"
+          exit 0
     artifacts:
-      - screenshots/shot-1-home.png
-      - screenshots/shot-2-sidebar.png
-      - screenshots/shot-3-tools.png
-      - screenshots/shot-4-bar.png
-      - screenshots/shot-2-signin.png
+      - screenshots/*.png

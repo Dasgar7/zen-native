@@ -1,0 +1,10 @@
+appId: ai.zen.app
+---
+# Step 4: go back to the chat, tap the message bar and type, so the tall
+# winter bar and the live send button show.
+- tapOn: "Back"
+- waitForAnimationToEnd
+- tapOn: "Message Zen"
+- waitForAnimationToEnd
+- inputText: "Winter glow"
+- waitForAnimationToEnd

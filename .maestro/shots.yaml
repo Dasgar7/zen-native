@@ -1,45 +1,10 @@
 appId: ai.zen.app
 ---
-# Screenshots of the app on the iPhone Simulator.
-# A fresh install has no session, so the app shows the sign in screen with the
-# snow. The chat screens are only reached when a session is already stored.
+# Step 1: open the app and wait for the chat screen. The workflow takes the
+# screenshot with simctl, so every PNG has an explicit path.
 - launchApp:
     clearState: false
-- waitForAnimationToEnd:
-    timeout: 20000
-- takeScreenshot: shot-1-home
-
-# Signed in: the chat screen shows the "Open chats" menu button.
-- runFlow:
-    when:
-      visible: "Open chats"
-    commands:
-      # The menu button is the round glass button at the top left.
-      - tapOn:
-          point: "11%,8%"
-      - waitForAnimationToEnd
-      - takeScreenshot: shot-2-sidebar
-
-      # The Tools row sits under "New chat" in the sidebar.
-      - tapOn:
-          text: "Tools"
-          optional: true
-      - waitForAnimationToEnd
-      - takeScreenshot: shot-3-tools
-
-      # Back to the chat, then tap the message bar to open the keyboard.
-      - tapOn:
-          text: "Back"
-          optional: true
-      - waitForAnimationToEnd
-      - tapOn:
-          point: "51%,92%"
-      - waitForAnimationToEnd
-      - takeScreenshot: shot-4-bar
-
-# Not signed in: keep a picture of the sign in screen with the snow.
-- runFlow:
-    when:
-      notVisible: "Open chats"
-    commands:
-      - takeScreenshot: shot-2-signin
+- extendedWaitUntil:
+    visible: "Open chats"
+    timeout: 30000
+- waitForAnimationToEnd

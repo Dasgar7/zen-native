@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import * as SecureStore from 'expo-secure-store';
 import type { Session } from './api';
 import { setAccessToken } from './supabase';
+import { PREVIEW_MODE, PREVIEW_SESSION } from './preview';
 
 const SESSION_KEY = 'zen.session.v1';
 
@@ -27,6 +28,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthState['status']>('loading');
 
   useEffect(() => {
+    // The screenshot build starts signed in with a local stand-in user.
+    if (PREVIEW_MODE) {
+      setAccessToken(PREVIEW_SESSION.token);
+      setSession(PREVIEW_SESSION);
+      setStatus('signedIn');
+      return;
+    }
     let alive = true;
     (async () => {
       try {
