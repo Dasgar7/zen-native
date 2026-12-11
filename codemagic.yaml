@@ -61,15 +61,17 @@ workflows:
       - Zen-android.apk
 
   # Build for the iPhone Simulator and save screenshots of the main screens.
-  # No signing, no archive. A failed launch or screenshot prints an error and
-  # keeps the build green, so the log shows which step broke.
+  # The Release build puts the JavaScript bundle inside the .app, so the app
+  # needs no Metro server. Maestro taps the screens. A failed step prints an
+  # error and keeps the build green, so the log shows which step broke.
   ios-sim-test:
     name: iOS simulator screenshots
     instance_type: mac_mini_m2
-    max_build_duration: 45
+    max_build_duration: 60
     environment:
       node: 22
       xcode: latest
+      java: 17
       vars:
         BUNDLE_ID: ai.zen.app
     scripts:
@@ -82,10 +84,11 @@ workflows:
       - name: Build for the simulator
         script: |
           set -e
+          # Release, not Debug: the JavaScript bundle is built into the app.
           xcodebuild \
             -workspace ios/Zen.xcworkspace \
             -scheme Zen \
-            -configuration Debug \
+            -configuration Release \
             -sdk iphonesimulator \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
@@ -105,57 +108,43 @@ workflows:
           xcrun simctl boot "$DEVICE" || echo "WARN: boot of $DEVICE did not start cleanly"
           xcrun simctl bootstatus booted -b || echo "WARN: the simulator did not report ready"
           xcrun simctl ui booted appearance dark || echo "WARN: could not set dark appearance"
-          echo "Booted: $DEVICE"
-      - name: Install and launch the app
+          xcrun simctl list devices booted | grep -o '[0-9A-F-]\{36\}' | head -1 > sim-udid.txt
+          echo "Booted: $DEVICE ($(cat sim-udid.txt))"
+      - name: Install the app on the simulator
         script: |
-          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          APP=$(find build/Build/Products -maxdepth 2 -name "*.app" -type d | head -1)
           if [ -z "$APP" ]; then
             echo "FAIL: no .app was built for the simulator"
             exit 0
           fi
           echo "Installing $APP"
           xcrun simctl install booted "$APP" || echo "FAIL: install did not work"
-          xcrun simctl launch booted "$BUNDLE_ID" || echo "FAIL: launch did not work"
-          sleep 6
-      - name: Take screenshots
+      - name: Install Maestro
         script: |
-          # A tap needs a tool. idb can tap; without it the screen stays as it is
-          # and we still take the screenshot, so we can see what the app shows.
-          tap() {
-            if command -v idb >/dev/null 2>&1; then
-              idb ui tap "$1" "$2" >/dev/null 2>&1 || echo "WARN: tap at $1,$2 failed"
+          curl -Ls "https://get.maestro.mobile.dev" | bash || echo "FAIL: the Maestro installer did not finish"
+          export PATH="$HOME/.maestro/bin:$PATH"
+          maestro --version || echo "FAIL: Maestro does not run on this machine"
+      - name: Take screenshots with Maestro
+        script: |
+          export PATH="$HOME/.maestro/bin:$PATH"
+          mkdir -p screenshots
+          DEVICE=$(cat sim-udid.txt 2>/dev/null || true)
+          if command -v maestro >/dev/null 2>&1; then
+            if [ -n "$DEVICE" ]; then
+              maestro test --device "$DEVICE" .maestro/shots.yaml || echo "FAIL: the Maestro flow stopped early"
             else
-              echo "WARN: no tap tool (idb) on this machine, $3 was not opened"
+              maestro test .maestro/shots.yaml || echo "FAIL: the Maestro flow stopped early"
             fi
-          }
-          shot() {
-            xcrun simctl io booted screenshot "$1" || { echo "FAIL: screenshot $1 did not work"; rm -f "$1"; }
-          }
-
-          shot shot-1-home.png
-
-          tap 44 70 "the sidebar"
-          sleep 2
-          shot shot-2-sidebar.png
-
-          # Close the sidebar again by tapping the dimmed area.
-          tap 300 400 "sidebar close"
-          sleep 1
-          tap 200 780 "the message bar"
-          sleep 2
-          shot shot-3-bar.png
-
-          # The Tools page sits behind the sidebar's Tools row.
-          tap 44 70 "the sidebar"
-          sleep 1
-          tap 110 190 "the Tools row"
-          sleep 3
-          shot shot-4-tools.png
-
+          else
+            echo "FAIL: Maestro is not installed, so no screenshots were taken"
+          fi
+          # Maestro writes the PNGs next to the flow, or in the working folder.
+          find . -name "shot-*.png" -not -path "./node_modules/*" -not -path "./screenshots/*" -exec cp {} screenshots/ \; 2>/dev/null || true
           echo "--- screenshots ---"
-          ls -la shot-*.png || echo "FAIL: no screenshots were written"
+          ls -la screenshots || echo "FAIL: no screenshots were written"
     artifacts:
-      - shot-1-home.png
-      - shot-2-sidebar.png
-      - shot-3-bar.png
-      - shot-4-tools.png
+      - screenshots/shot-1-home.png
+      - screenshots/shot-2-sidebar.png
+      - screenshots/shot-3-tools.png
+      - screenshots/shot-4-bar.png
+      - screenshots/shot-2-signin.png
