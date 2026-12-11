@@ -103,10 +103,12 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
  * Liquid Glass on iOS 26+. On older iOS the button is built by hand from the same
  * layers Apple uses: blur, a light wash, a top sheen, a hairline edge and a shadow.
  */
-export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5', children }: {
+export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
   /** A custom icon. When given, it replaces the system image. */
   children?: React.ReactNode;
+  /** Drop the blur while the screen slides: a blur that moves can smear. */
+  reduceTransparency?: boolean;
 }) {
   const r = size / 2;
   const press = useRef(new Animated.Value(0)).current;
@@ -146,7 +148,7 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
         >
           {/* A very light base keeps the blur steady when content moves behind it. */}
           <View pointerEvents="none" style={[layer, styles.circleBase, { borderRadius: r }]} />
-          <BlurView tint="dark" intensity={50} style={[layer, { borderRadius: r }]} pointerEvents="none" />
+          {reduceTransparency ? null : <BlurView tint="dark" intensity={50} style={[layer, { borderRadius: r }]} pointerEvents="none" />}
           <View pointerEvents="none" style={[layer, styles.circleWash, { borderRadius: r }]} />
           <Svg pointerEvents="none" style={layer} width={size} height={size}>
             <Defs>
