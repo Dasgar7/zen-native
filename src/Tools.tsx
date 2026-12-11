@@ -1,12 +1,13 @@
-/** Tools: the connector grid. Connect with OAuth or a pasted key. */
-import React, { useCallback, useEffect, useState } from 'react';
+/** Tools: the connector list. Connect with OAuth or a pasted key. */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Animated, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
+import { BlurView } from 'expo-blur';
 import Svg, { Path } from 'react-native-svg';
 import { brandLogo, type BrandLogo } from './brandLogos';
 import { ApiError, listConnectors, removeConnector, saveConnectorKey, startConnector, type ConnectorInfo } from './api';
@@ -26,21 +27,80 @@ const LOGO_KEYS: Record<string, string> = {
 /** The one place that maps a connector id to its real brand logo. */
 export const logoFor = (id: string): BrandLogo | undefined => brandLogo(LOGO_KEYS[id] || id);
 
-/** The rounded tile with the real brand mark; the old glyph only when a logo is missing. */
-function ConnectorTile({ id }: { id: string }) {
-  const logo = logoFor(id);
-  return (
-    <View style={styles.icon}>
-      {logo
-        ? <Svg width={26} height={26} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
-        : <Glyph ios="square.grid.2x2" android="▦" size={22} color="#F4F4F5" />}
-    </View>
-  );
-}
+/** One grey line under each name: what Zen can do with that tool. */
+const DESCRIPTIONS: Record<string, string> = {
+  github: 'Read repos, issues and pull requests',
+  gmail: 'Read and send email',
+  'google-calendar': 'See and make events',
+  'google-drive': 'Find files and documents',
+  slack: 'Read channels and send messages',
+  notion: 'Read and write pages',
+  linear: 'Track issues and projects',
+  jira: 'Manage issues and sprints',
+  trello: 'Boards, lists and cards',
+  asana: 'Tasks and projects',
+  discord: 'Read servers and send messages',
+  telegram: 'Read and send Telegram messages',
+  youtube: 'Search videos and channels',
+  x: 'Read posts and post',
+  reddit: 'Read subreddits and post',
+  dropbox: 'Find and save files',
+  figma: 'Open designs and files',
+  airtable: 'Read and edit records',
+  supabase: 'Query your database',
+  vercel: 'Deployments and projects',
+  render: 'Services and deploys',
+  codemagic: 'Builds and build files',
+  huggingface: 'Models and datasets',
+  spotify: 'Playlists and music',
+  twilio: 'Send SMS and calls',
+};
+
+/** Three short lines for the sheet. */
+const CAPABILITIES: Record<string, string[]> = {
+  github: ['Read repositories and files', 'List issues and pull requests', 'Draft a comment or a review'],
+  gmail: ['Find and read email', 'Draft and send a message', 'Label and archive threads'],
+  'google-calendar': ['See your events', 'Create and move events', 'Find a free time'],
+  'google-drive': ['Search files and folders', 'Read a document', 'Save a new file'],
+  slack: ['Read channels', 'Send a message', 'Search the workspace'],
+  notion: ['Read pages and databases', 'Write and update a page', 'Add a new entry'],
+  linear: ['See issues and projects', 'Create and update issues', 'Track progress'],
+  jira: ['See issues and sprints', 'Create and update issues', 'Move work along'],
+  trello: ['See boards and lists', 'Add and move cards', 'Write a card note'],
+  asana: ['See tasks and projects', 'Create and assign tasks', 'Update a task'],
+  discord: ['Read servers and channels', 'Send a message', 'Find a past message'],
+  telegram: ['Read your chats', 'Send a message', 'Share a file'],
+  youtube: ['Search videos and channels', 'Read a video page', 'Save a link'],
+  x: ['Read posts and replies', 'Write a post', 'Search a topic'],
+  reddit: ['Read subreddits', 'Read a post and its replies', 'Write a post or comment'],
+  dropbox: ['Find files and folders', 'Read a file', 'Save a new file'],
+  figma: ['Open a design file', 'Read frames and text', 'List comments'],
+  airtable: ['Read records', 'Add and edit records', 'Search a table'],
+  supabase: ['Query your tables', 'Read rows', 'Run a safe change'],
+  vercel: ['See projects', 'Check deployments', 'Read build logs'],
+  render: ['See services', 'Check deploys', 'Read logs'],
+  codemagic: ['See builds', 'Read build logs', 'Check build files'],
+  huggingface: ['Find models', 'Find datasets', 'Read model cards'],
+  spotify: ['See your playlists', 'Find music', 'Add a track'],
+  twilio: ['Send an SMS', 'Check a message', 'Read a call log'],
+};
 
 function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; android: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={ios as never} size={size} tintColor={color} />;
   return <Text style={{ color, fontSize: size - 3, lineHeight: size + 2 }}>{android}</Text>;
+}
+
+/** The rounded dark tile with the real brand mark; a plain glyph only if a logo is missing. */
+function ConnectorTile({ id, size = 52 }: { id: string; size?: number }) {
+  const logo = logoFor(id);
+  const radius = Math.round(size * 0.27);
+  return (
+    <View style={[styles.tile, { width: size, height: size, borderRadius: radius }]}>
+      {logo
+        ? <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
+        : <Glyph ios="square.grid.2x2" android="▦" size={size * 0.42} color="#F4F4F5" />}
+    </View>
+  );
 }
 
 async function openInBrowser(url: string) {
@@ -61,6 +121,8 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('');
   const [keyFor, setKeyFor] = useState<ConnectorInfo | null>(null);
   const [keyDraft, setKeyDraft] = useState('');
+  const [sheetFor, setSheetFor] = useState<ConnectorInfo | null>(null);
+  const [query, setQuery] = useState('');
 
   const token = session?.token;
 
@@ -140,6 +202,19 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
     ]);
   }, [token, load]);
 
+  const connected = useMemo(() => (items || []).filter(i => i.connected), [items]);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = items || [];
+    if (!q) return list;
+    return list.filter(i => i.name.toLowerCase().includes(q) || (DESCRIPTIONS[i.id] || '').toLowerCase().includes(q));
+  }, [items, query]);
+
+  const openSheet = useCallback((item: ConnectorInfo) => {
+    tap();
+    setSheetFor(item);
+  }, []);
+
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
@@ -151,7 +226,11 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
         <View style={styles.back} />
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 40 }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 96 }}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={[styles.lead, { color: c.sub }]}>
           Connect your apps. Zen can read them and do the tasks you allow. It asks before it sends or changes anything.
         </Text>
@@ -160,41 +239,88 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
         {!items ? (
           <ActivityIndicator color={GREEN} style={{ marginTop: 40 }} />
         ) : (
-          <View style={styles.grid}>
-            {items.map(item => {
-              const enabled = item.available && item.kind !== 'soon';
-              const working = busy === item.id;
-              return (
-                <View key={item.id} style={[styles.card, { backgroundColor: c.row, borderColor: c.border }]}>
-                  <ConnectorTile id={item.id} />
-                  <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>{item.name}</Text>
-                  {item.connected ? (
-                    <>
-                      <Text style={styles.connected}>Connected{item.account ? ` · ${item.account}` : ''}</Text>
-                      <Pressable onPress={() => disconnect(item)} style={[styles.button, styles.removeButton, { borderColor: c.border }]} accessibilityLabel={`Remove ${item.name}`}>
-                        <Text style={[styles.removeText, { color: c.sub }]}>Remove</Text>
-                      </Pressable>
-                    </>
-                  ) : enabled ? (
-                    <Pressable
-                      onPress={() => connect(item)}
-                      disabled={working}
-                      style={[styles.button, { backgroundColor: GREEN, opacity: working ? 0.6 : 1 }]}
-                      accessibilityLabel={`Connect ${item.name}`}
-                    >
-                      {working ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Text style={styles.buttonText}>Connect</Text>}
+          <>
+            {connected.length ? (
+              <>
+                <Text style={[styles.section, { color: c.sub }]}>Connected</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.connectedRow}>
+                  {connected.map(item => (
+                    <Pressable key={item.id} onPress={() => openSheet(item)} accessibilityLabel={item.name} style={({ pressed }) => [styles.connectedItem, pressed && { opacity: 0.7 }]}>
+                      <View>
+                        <ConnectorTile id={item.id} />
+                        <View style={styles.dot} />
+                      </View>
+                      <Text style={[styles.connectedName, { color: c.sub }]} numberOfLines={1}>{item.name}</Text>
                     </Pressable>
-                  ) : (
-                    <Pressable disabled style={[styles.button, styles.soonButton, { borderColor: c.border }]} accessibilityLabel={`${item.name} is coming soon`}>
-                      <Text style={[styles.soonText, { color: c.sub }]}>Soon</Text>
-                    </Pressable>
-                  )}
-                </View>
-              );
-            })}
-          </View>
+                  ))}
+                </ScrollView>
+              </>
+            ) : null}
+
+            <Text style={[styles.section, { color: c.sub }]}>All tools</Text>
+            <View>
+              {filtered.map((item, index) => {
+                const ready = item.available && item.kind !== 'soon';
+                const working = busy === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => openSheet(item)}
+                    accessibilityLabel={item.name}
+                    style={({ pressed }) => [styles.row, index > 0 && styles.rowLine, pressed && { backgroundColor: c.rowPressed }]}
+                  >
+                    <ConnectorTile id={item.id} />
+                    <View style={styles.rowText}>
+                      <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>{item.name}</Text>
+                      <Text style={[styles.desc, { color: c.sub }]} numberOfLines={1}>{DESCRIPTIONS[item.id] || 'Connect this tool'}</Text>
+                    </View>
+                    {working ? (
+                      <ActivityIndicator color={GREEN} />
+                    ) : item.connected ? (
+                      <View style={styles.check}><Glyph ios="checkmark" android="✓" size={15} color="#FFFFFF" /></View>
+                    ) : ready ? (
+                      <View style={[styles.plus, { borderColor: c.border }]}><Glyph ios="plus" android="+" size={15} color={c.sub} /></View>
+                    ) : (
+                      <View style={[styles.soon, { borderColor: c.border }]}><Text style={[styles.soonText, { color: c.sub }]}>Soon</Text></View>
+                    )}
+                  </Pressable>
+                );
+              })}
+              {!filtered.length ? <Text style={[styles.empty, { color: c.sub }]}>No tool matches “{query.trim()}”.</Text> : null}
+            </View>
+          </>
         )}
       </ScrollView>
+
+      {/* Search pill, floating above the home bar */}
+      <View style={[styles.searchWrap, { bottom: insets.bottom + 12 }]}>
+        <BlurView tint="dark" intensity={40} style={styles.searchPill}>
+          <Glyph ios="magnifyingglass" android="⌕" size={17} color={c.sub} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search tools"
+            placeholderTextColor={c.sub}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[styles.searchInput, { color: c.text }]}
+            accessibilityLabel="Search tools"
+          />
+          {query ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Glyph ios="xmark.circle.fill" android="✕" size={17} color={c.sub} />
+            </Pressable>
+          ) : null}
+        </BlurView>
+      </View>
+
+      <ToolSheet
+        item={sheetFor}
+        busy={busy}
+        onClose={() => setSheetFor(null)}
+        onConnect={item => { setSheetFor(null); connect(item); }}
+        onRemove={item => { setSheetFor(null); disconnect(item); }}
+      />
 
       <Modal visible={!!keyFor} transparent animationType="fade" onRequestClose={() => setKeyFor(null)}>
         <View style={styles.overlay}>
@@ -227,23 +353,127 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Bottom sheet with the tool details and one wide action button. */
+function ToolSheet({ item, busy, onClose, onConnect, onRemove }: {
+  item: ConnectorInfo | null;
+  busy: string;
+  onClose: () => void;
+  onConnect: (item: ConnectorInfo) => void;
+  onRemove: (item: ConnectorInfo) => void;
+}) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const slide = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => { if (item) slide.setValue(0); }, [item, slide]);
+
+  const pan = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => { if (g.dy > 0) slide.setValue(g.dy); },
+    onPanResponderRelease: (_, g) => {
+      if (g.dy > 90 || g.vy > 0.6) {
+        Animated.timing(slide, { toValue: 420, duration: 160, useNativeDriver: true }).start(() => onClose());
+      } else {
+        Animated.spring(slide, { toValue: 0, stiffness: 300, damping: 30, useNativeDriver: true }).start();
+      }
+    },
+  }), [slide, onClose]);
+
+  if (!item) return null;
+  const ready = item.available && item.kind !== 'soon';
+  const working = busy === item.id;
+  const lines = CAPABILITIES[item.id] || ['Read your data', 'Do the tasks you allow', 'Ask before it changes anything'];
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <View style={styles.sheetWrap}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+        <Animated.View style={[styles.sheet, { paddingBottom: insets.bottom + 20, transform: [{ translateY: slide }] }]} {...pan.panHandlers}>
+          <View style={styles.grabber} />
+          <View style={styles.sheetHead}>
+            <ConnectorTile id={item.id} size={64} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.sheetName}>{item.name}</Text>
+              <Text style={styles.sheetDesc}>{DESCRIPTIONS[item.id] || 'Connect this tool'}</Text>
+            </View>
+          </View>
+
+          <View style={styles.sheetLines}>
+            {lines.slice(0, 3).map(line => (
+              <View key={line} style={styles.sheetLine}>
+                <View style={styles.sheetDot} />
+                <Text style={styles.sheetLineText}>{line}</Text>
+              </View>
+            ))}
+          </View>
+
+          {item.connected ? (
+            <Pressable onPress={() => onRemove(item)} style={[styles.wide, styles.removeWide]} accessibilityLabel={`Remove ${item.name}`}>
+              <Text style={styles.removeWideText}>Remove</Text>
+            </Pressable>
+          ) : ready ? (
+            <Pressable onPress={() => onConnect(item)} disabled={working} style={[styles.wide, { backgroundColor: GREEN, opacity: working ? 0.6 : 1 }]} accessibilityLabel={`Connect ${item.name}`}>
+              {working ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Connect</Text>}
+            </Pressable>
+          ) : (
+            <View style={[styles.wide, styles.soonWide]}>
+              <Text style={styles.soonWideText}>Soon</Text>
+            </View>
+          )}
+          <Text style={[styles.sheetNote, { color: c.sub }]}>Zen asks before it sends or changes anything.</Text>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 10 },
   back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '600' },
-  lead: { fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 16 },
+  lead: { fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 8 },
   error: { color: '#FF453A', fontSize: 14, marginBottom: 12, lineHeight: 19 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  card: { width: '47.5%', borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, alignItems: 'center' },
-  icon: { width: 52, height: 52, borderRadius: 14, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  name: { fontSize: 15, fontWeight: '600', textAlign: 'center' },
-  connected: { fontSize: 12, color: GREEN, marginTop: 2, textAlign: 'center' },
-  button: { marginTop: 10, height: 32, minWidth: 92, borderRadius: 16, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  removeButton: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth },
-  removeText: { fontSize: 14, fontWeight: '600' },
-  soonButton: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth },
-  soonText: { fontSize: 14, fontWeight: '600' },
+
+  section: { fontSize: 13, fontWeight: '600', letterSpacing: 0.2, marginTop: 22, marginBottom: 10 },
+  connectedRow: { gap: 14, paddingBottom: 4, paddingRight: 8 },
+  connectedItem: { width: 60, alignItems: 'center' },
+  connectedName: { fontSize: 11, marginTop: 6, textAlign: 'center' },
+  dot: { position: 'absolute', right: -1, bottom: -1, width: 12, height: 12, borderRadius: 6, backgroundColor: GREEN, borderWidth: 2, borderColor: '#000000' },
+
+  row: { height: 72, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 4, borderRadius: 12 },
+  rowLine: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.08)' },
+  rowText: { flex: 1 },
+  name: { fontSize: 17, fontWeight: '600' },
+  desc: { fontSize: 13, marginTop: 3 },
+  tile: { backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' },
+  plus: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  check: { width: 28, height: 28, borderRadius: 14, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
+  soon: { height: 24, paddingHorizontal: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
+  soonText: { fontSize: 12, fontWeight: '600' },
+  empty: { fontSize: 14, marginTop: 18 },
+
+  searchWrap: { position: 'absolute', left: 16, right: 16 },
+  searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(28,28,30,0.55)' },
+  searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
+
+  sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },
+  sheet: { backgroundColor: '#0B0B0B', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 22, paddingTop: 10 },
+  grabber: { alignSelf: 'center', width: 38, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.22)', marginBottom: 18 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  sheetName: { color: '#F4F4F5', fontSize: 22, fontWeight: '700' },
+  sheetDesc: { color: '#8E8E93', fontSize: 14, marginTop: 4 },
+  sheetLines: { marginTop: 20, gap: 12 },
+  sheetLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sheetDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: GREEN },
+  sheetLineText: { color: '#D4D4D8', fontSize: 15 },
+  wide: { marginTop: 24, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
+  buttonText: { color: '#FFFFFF', fontSize: 17, fontWeight: '600' },
+  removeWide: { backgroundColor: 'rgba(255,69,58,0.16)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,69,58,0.5)' },
+  removeWideText: { color: '#FF453A', fontSize: 17, fontWeight: '600' },
+  soonWide: { backgroundColor: 'rgba(255,255,255,0.08)' },
+  soonWideText: { color: '#8E8E93', fontSize: 17, fontWeight: '600' },
+  sheetNote: { fontSize: 12, textAlign: 'center', marginTop: 12 },
+
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   dialog: { width: '100%', maxWidth: 380, borderRadius: 20, padding: 20 },
   dialogTitle: { fontSize: 18, fontWeight: '700' },
