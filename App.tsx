@@ -79,18 +79,6 @@ function MicGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: str
   );
 }
 
-function WaveGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M3.5 11v2" {...stroke(color)} />
-      <Path d="M7.5 8v8" {...stroke(color)} />
-      <Path d="M11.5 5v14" {...stroke(color)} />
-      <Path d="M15.5 8v8" {...stroke(color)} />
-      <Path d="M19.5 11v2" {...stroke(color)} />
-    </Svg>
-  );
-}
-
 /** Round frosted-glass button: blurred dark disk, hairline edge, white icon. */
 function GlassCircle({ size, label, onPress, children, style }: {
   size: number; label: string; onPress: () => void; children: React.ReactNode; style?: StyleProp<ViewStyle>;
@@ -197,6 +185,9 @@ function ZenApp({ session }: { session: Session }) {
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  // The bar stays tall while it has text, even with the keyboard down.
+  const draftHasText = useRef(false);
+  draftHasText.current = draft.trim().length > 0;
   // The screenshot build opens on the closed bar, so the flow can tap it.
   useEffect(() => {
     if (PREVIEW_MODE) return;
@@ -232,7 +223,7 @@ function ZenApp({ session }: { session: Session }) {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const show = Keyboard.addListener(showEvent, e => { setKeyboardHeight(e.endCoordinates.height); grow(1); });
-    const hide = Keyboard.addListener(hideEvent, () => { setKeyboardHeight(0); grow(0); });
+    const hide = Keyboard.addListener(hideEvent, () => { setKeyboardHeight(0); grow(draftHasText.current ? 1 : 0); });
     return () => { show.remove(); hide.remove(); };
   }, [grow]);
   // Keep the grown bar fully visible above the keyboard. On a short screen it
@@ -677,7 +668,7 @@ function ZenApp({ session }: { session: Session }) {
                       value={draft}
                       onChangeText={setDraft}
                       onFocus={() => { setFocused(true); grow(1); }}
-                      onBlur={() => { setFocused(false); grow(0); }}
+                      onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
                       placeholder="Ask Zen"
                       placeholderTextColor={tall ? 'rgba(190,215,240,0.5)' : c.sub}
                       selectionColor="#29D9FF"
@@ -696,9 +687,7 @@ function ZenApp({ session }: { session: Session }) {
                       <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
                         <MicGlyph size={22} />
                       </GlassCircle>
-                      <GlassCircle size={44} label="Speak to Zen" onPress={() => inputRef.current?.focus()}>
-                        <WaveGlyph size={22} />
-                      </GlassCircle>
+                      <WinterSendOrb size={44} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
                     </Animated.View>
                   </View>
                   <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
