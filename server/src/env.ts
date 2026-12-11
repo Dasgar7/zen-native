@@ -24,6 +24,8 @@ export type Env = {
   supabaseServiceRoleKey?: string;
   supabaseJwtSecret?: string;
   corsOrigins: string[];
+  /** Google AI Studio key for chat. Empty means /api/chat answers "not configured". */
+  geminiApiKey: string;
 };
 
 export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Partial<Env> = {}): Env {
@@ -75,6 +77,7 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
     supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,
     supabaseJwtSecret: read('SUPABASE_JWT_SECRET') || undefined,
     corsOrigins: readList('CORS_ORIGINS'),
+    geminiApiKey: read('GEMINI_API_KEY'),
   };
   return { ...env, ...overrides };
 }
