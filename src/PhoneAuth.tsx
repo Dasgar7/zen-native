@@ -38,7 +38,7 @@ function prettyPhone(e164: string) {
 
 export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
   const insets = useSafeAreaInsets();
-  const { commit } = useAuth();
+  const { commit, linkToken } = useAuth();
 
   const [step, setStep] = useState<'number' | 'link' | 'code'>('number');
   const [country, setCountry] = useState<Country>(deviceCountry);
@@ -165,7 +165,8 @@ export function PhoneAuth({ onCancel }: { onCancel: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const session = await verifyPhoneCode(pending.phone, code);
+      // A signed in user adds this number to the account they already have.
+      const session = await verifyPhoneCode(pending.phone, code, linkToken || undefined);
       await commit(session);
     } catch (err) {
       if (err instanceof ApiError) {
