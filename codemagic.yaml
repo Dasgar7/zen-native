@@ -8,12 +8,7 @@ workflows:
       xcode: latest
       vars:
         BUNDLE_ID: ai.zen.app
-        EXPO_PUBLIC_API_BASE_URL: https://zen-auth-r6tc.onrender.com
     scripts:
-      - name: Write .env
-        script: |
-          echo "EXPO_PUBLIC_API_BASE_URL=$EXPO_PUBLIC_API_BASE_URL" > .env
-          cat .env
       - name: Install dependencies
         script: npm install --no-audit --no-fund
       - name: Generate iOS project
@@ -46,18 +41,12 @@ workflows:
 
   android-apk:
     name: Android APK
-    instance_type: mac_mini_m2
+    instance_type: linux_x2
     max_build_duration: 60
     environment:
       node: 22
       java: 17
-      vars:
-        EXPO_PUBLIC_API_BASE_URL: https://zen-auth-r6tc.onrender.com
     scripts:
-      - name: Write .env
-        script: |
-          echo "EXPO_PUBLIC_API_BASE_URL=$EXPO_PUBLIC_API_BASE_URL" > .env
-          cat .env
       - name: Install dependencies
         script: npm install --no-audit --no-fund
       - name: Generate Android project
@@ -70,3 +59,103 @@ workflows:
         script: cp android/app/build/outputs/apk/debug/app-debug.apk Zen-android.apk
     artifacts:
       - Zen-android.apk
+
+  # Build for the iPhone Simulator and save screenshots of the main screens.
+  # No signing, no archive. A failed launch or screenshot prints an error and
+  # keeps the build green, so the log shows which step broke.
+  ios-sim-test:
+    name: iOS simulator screenshots
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 22
+      xcode: latest
+      vars:
+        BUNDLE_ID: ai.zen.app
+    scripts:
+      - name: Install dependencies
+        script: npm install --no-audit --no-fund
+      - name: Generate iOS project
+        script: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        script: cd ios && pod install
+      - name: Build for the simulator
+        script: |
+          set -e
+          xcodebuild \
+            -workspace ios/Zen.xcworkspace \
+            -scheme Zen \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Boot the simulator in dark mode
+        script: |
+          # Use "iPhone 16" if it exists, otherwise the first available iPhone.
+          DEVICE=$(xcrun simctl list devices available | grep -m1 'iPhone 16' | grep -o 'iPhone 16[^()]*' | sed 's/ *$//')
+          if [ -z "$DEVICE" ]; then
+            DEVICE=$(xcrun simctl list devices available | grep -m1 -o 'iPhone [^(]*' | sed 's/ *$//')
+            echo "iPhone 16 is missing, using: $DEVICE"
+          fi
+          if [ -z "$DEVICE" ]; then
+            echo "FAIL: no iPhone simulator is available on this machine"
+            exit 0
+          fi
+          xcrun simctl boot "$DEVICE" || echo "WARN: boot of $DEVICE did not start cleanly"
+          xcrun simctl bootstatus booted -b || echo "WARN: the simulator did not report ready"
+          xcrun simctl ui booted appearance dark || echo "WARN: could not set dark appearance"
+          echo "Booted: $DEVICE"
+      - name: Install and launch the app
+        script: |
+          APP=$(find build/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          if [ -z "$APP" ]; then
+            echo "FAIL: no .app was built for the simulator"
+            exit 0
+          fi
+          echo "Installing $APP"
+          xcrun simctl install booted "$APP" || echo "FAIL: install did not work"
+          xcrun simctl launch booted "$BUNDLE_ID" || echo "FAIL: launch did not work"
+          sleep 6
+      - name: Take screenshots
+        script: |
+          # A tap needs a tool. idb can tap; without it the screen stays as it is
+          # and we still take the screenshot, so we can see what the app shows.
+          tap() {
+            if command -v idb >/dev/null 2>&1; then
+              idb ui tap "$1" "$2" >/dev/null 2>&1 || echo "WARN: tap at $1,$2 failed"
+            else
+              echo "WARN: no tap tool (idb) on this machine, $3 was not opened"
+            fi
+          }
+          shot() {
+            xcrun simctl io booted screenshot "$1" || { echo "FAIL: screenshot $1 did not work"; rm -f "$1"; }
+          }
+
+          shot shot-1-home.png
+
+          tap 44 70 "the sidebar"
+          sleep 2
+          shot shot-2-sidebar.png
+
+          # Close the sidebar again by tapping the dimmed area.
+          tap 300 400 "sidebar close"
+          sleep 1
+          tap 200 780 "the message bar"
+          sleep 2
+          shot shot-3-bar.png
+
+          # The Tools page sits behind the sidebar's Tools row.
+          tap 44 70 "the sidebar"
+          sleep 1
+          tap 110 190 "the Tools row"
+          sleep 3
+          shot shot-4-tools.png
+
+          echo "--- screenshots ---"
+          ls -la shot-*.png || echo "FAIL: no screenshots were written"
+    artifacts:
+      - shot-1-home.png
+      - shot-2-sidebar.png
+      - shot-3-bar.png
+      - shot-4-tools.png
