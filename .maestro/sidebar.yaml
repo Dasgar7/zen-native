@@ -1,6 +1,10 @@
 appId: ai.zen.app
 ---
-# Step 2: open the sidebar with the round menu button at the top left.
-- tapOn:
-    point: "11%,8%"
-- waitForAnimationToEnd
+# Step 2: open the sidebar with the round menu button at the top left, then
+# wait until the panel has stopped moving, so the shot is not mid-animation.
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "Tools"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000

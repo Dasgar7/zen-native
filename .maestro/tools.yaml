@@ -1,5 +1,9 @@
 appId: ai.zen.app
 ---
-# Step 3: open the Tools page from the sidebar.
+# Step 3: open the Tools page from the sidebar and wait for the page to settle.
 - tapOn: "Tools"
-- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Search tools"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000

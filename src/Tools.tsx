@@ -100,6 +100,15 @@ function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; an
   return <Text style={{ color, fontSize: size - 3, lineHeight: size + 2 }}>{android}</Text>;
 }
 
+/** Lift a very dark brand colour, so the mark still reads on the dark tile. */
+function onDark(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const lum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  if (!Number.isFinite(lum) || lum >= 0.32) return hex;
+  return `#${rgb.map(c => Math.round(c + (255 - c) * 0.45).toString(16).padStart(2, '0')).join('')}`;
+}
+
 /**
  * The rounded dark tile with the real brand mark. Brands with a multi-colour
  * mark use it; the others keep the single-colour path, and a plain glyph is
@@ -114,7 +123,7 @@ function ConnectorTile({ id, size = 52 }: { id: string; size?: number }) {
       {hasFullColorLogo(full)
         ? <FullColorLogo id={full} size={Math.round(size * 0.54)} />
         : logo
-          ? <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
+          ? <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24"><Path d={logo.path} fill={onDark(logo.color)} /></Svg>
           : <Glyph ios="square.grid.2x2" android="▦" size={size * 0.42} color="#F4F4F5" />}
     </View>
   );
@@ -278,7 +287,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
       >
       <ScrollView
         // Room for the floating search field, so the last row is never covered.
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 88 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 124 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -499,7 +508,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1 },
   name: { fontSize: 17, fontWeight: '600' },
   desc: { fontSize: 13, marginTop: 3 },
-  tile: { backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' },
+  // A hairline edge and a slightly lifted face keep dark brand marks readable.
+  tile: { backgroundColor: '#232326', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
   plus: { width: 28, height: 28, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   check: { width: 28, height: 28, borderRadius: 14, backgroundColor: GREEN, alignItems: 'center', justifyContent: 'center' },
   soon: { height: 24, paddingHorizontal: 10, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },

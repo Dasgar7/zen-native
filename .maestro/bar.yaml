@@ -1,10 +1,23 @@
 appId: ai.zen.app
 ---
-# Step 4: go back to the chat, tap the message bar and type, so the tall
-# winter bar and the live send button show.
+# Step 5: go back to the chat, open the tall winter bar and type. Take the
+# keyboard shot from inside the flow, then hide the keyboard so the screenshot
+# the workflow takes next (step 4) shows the tall bar with the text in it.
 - tapOn: "Back"
-- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Message Zen"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000
 - tapOn: "Message Zen"
-- waitForAnimationToEnd
+- waitForAnimationToEnd:
+    timeout: 5000
 - inputText: "Winter glow"
-- waitForAnimationToEnd
+- assertVisible: "Winter glow"
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: shot-5-bar-keyboard
+# With text in the bar it stays tall when the keyboard goes away.
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 5000
