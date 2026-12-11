@@ -1,7 +1,7 @@
-import React from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import React, { useRef } from 'react';
+import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Host, Button, Menu } from '@expo/ui/swift-ui';
 import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod } from '@expo/ui/swift-ui/modifiers';
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
@@ -98,22 +98,64 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
   );
 }
 
-/** Perfectly round header button (fixed square frame, so it can never stretch into an oval). Liquid Glass on iOS 26+. */
+/**
+ * Perfectly round header button (fixed square frame, so it can never stretch into an oval).
+ * Liquid Glass on iOS 26+. On older iOS the button is built by hand from the same
+ * layers Apple uses: blur, a light wash, a top sheen, a hairline edge and a shadow.
+ */
 export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5' }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
 }) {
   const r = size / 2;
-  const frame: ViewStyle = { width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' };
+  const press = useRef(new Animated.Value(0)).current;
+  const setPress = (to: number) => {
+    Animated.timing(press, { toValue: to, duration: 120, useNativeDriver: true }).start();
+  };
+  const scale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] });
+  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] });
   const icon = isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
     : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>;
+
+  if (glass) {
+    const frame: ViewStyle = { width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' };
+    return (
+      <Pressable onPress={() => { tap(); onPress(); }} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
+        style={({ pressed }) => [{ width: size, height: size, borderRadius: r, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
+        <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive style={frame}>{icon}</GlassView>
+      </Pressable>
+    );
+  }
+
   return (
-    <Pressable onPress={() => { tap(); onPress(); }} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
-      {glass
-        ? <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive style={frame}>{icon}</GlassView>
-        : <View style={[frame, { backgroundColor: '#29292D', borderWidth: 1, borderColor: '#45454B' }]}>{icon}</View>}
-    </Pressable>
+    <Animated.View style={{ width: size, height: size, borderRadius: r, transform: [{ scale }], opacity, ...styles.circleShadow }}>
+      <Pressable
+        onPress={() => { tap(); onPress(); }}
+        onPressIn={() => setPress(1)}
+        onPressOut={() => setPress(0)}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        hitSlop={6}
+        style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}
+      >
+        <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
+        <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+          <Defs>
+            <LinearGradient id="zenCircleSheen" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
+              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
+            </LinearGradient>
+          </Defs>
+          <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenCircleSheen)" />
+        </Svg>
+        {/* A thin arc near the top catches the light like Apple's glass edge. */}
+        <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox="0 0 48 48">
+          <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={1} fill="none" strokeLinecap="round" />
+        </Svg>
+        {icon}
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -140,6 +182,13 @@ export function SendButton({ onPress, onStop, isDisabled, busy, size = 44 }: {
     </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  // Soft drop shadow under the hand-built glass circle, plus elevation on Android.
+  circleShadow: { shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+  // Hairline light edge only; there is no solid fill and no grey border.
+  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.22)' },
+});
 
 /** "+" button that opens a native menu (mode picker now, uploads later). */
 export function PlusMenu({ mode, onChange, size = 40 }: { mode: ChatMode; onChange: (m: ChatMode) => void; size?: number }) {
