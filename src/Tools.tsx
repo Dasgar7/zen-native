@@ -7,6 +7,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
+import Svg, { Path } from 'react-native-svg';
+import { brandLogo, type BrandLogo } from './brandLogos';
 import { ApiError, listConnectors, removeConnector, saveConnectorKey, startConnector, type ConnectorInfo } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
@@ -14,13 +16,27 @@ import { useTheme } from './theme';
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 const GREEN = '#0DB14B';
 
-const BRAND: Record<string, string> = {
-  github: '#24292F', gmail: '#EA4335', 'google-calendar': '#1A73E8', 'google-drive': '#0F9D58',
-  slack: '#4A154B', notion: '#111111', linear: '#5E6AD2', dropbox: '#0061FF', airtable: '#FCB400',
-  supabase: '#3ECF8E', vercel: '#000000', render: '#46E3B7', codemagic: '#00B3FF',
-  huggingface: '#FFD21E', spotify: '#1DB954', telegram: '#229ED9', youtube: '#FF0000',
-  jira: '#0052CC', trello: '#0079BF', asana: '#F06A6A', discord: '#5865F2', x: '#111111', reddit: '#FF4500',
+/** Connector ids whose logo key differs: gmail -> google, google-calendar -> googlecalendar. */
+const LOGO_KEYS: Record<string, string> = {
+  gmail: 'google',
+  'google-calendar': 'googlecalendar',
+  'google-drive': 'googledrive',
 };
+
+/** The one place that maps a connector id to its real brand logo. */
+export const logoFor = (id: string): BrandLogo | undefined => brandLogo(LOGO_KEYS[id] || id);
+
+/** The rounded tile with the real brand mark; the old glyph only when a logo is missing. */
+function ConnectorTile({ id }: { id: string }) {
+  const logo = logoFor(id);
+  return (
+    <View style={styles.icon}>
+      {logo
+        ? <Svg width={26} height={26} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
+        : <Glyph ios="square.grid.2x2" android="▦" size={22} color="#F4F4F5" />}
+    </View>
+  );
+}
 
 function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; android: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={ios as never} size={size} tintColor={color} />;
@@ -150,9 +166,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
               const working = busy === item.id;
               return (
                 <View key={item.id} style={[styles.card, { backgroundColor: c.row, borderColor: c.border }]}>
-                  <View style={[styles.icon, { backgroundColor: BRAND[item.id] || '#333333' }]}>
-                    <Text style={styles.iconLetter}>{item.name.slice(0, 1)}</Text>
-                  </View>
+                  <ConnectorTile id={item.id} />
                   <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>{item.name}</Text>
                   {item.connected ? (
                     <>
@@ -221,8 +235,7 @@ const styles = StyleSheet.create({
   error: { color: '#FF453A', fontSize: 14, marginBottom: 12, lineHeight: 19 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   card: { width: '47.5%', borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, alignItems: 'center' },
-  icon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  iconLetter: { color: '#FFFFFF', fontSize: 19, fontWeight: '700' },
+  icon: { width: 52, height: 52, borderRadius: 14, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
   name: { fontSize: 15, fontWeight: '600', textAlign: 'center' },
   connected: { fontSize: 12, color: GREEN, marginTop: 2, textAlign: 'center' },
   button: { marginTop: 10, height: 32, minWidth: 92, borderRadius: 16, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
