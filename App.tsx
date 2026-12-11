@@ -282,31 +282,59 @@ function ZenApp({ session }: { session: Session }) {
   }, []);
   useEffect(() => { loadThreads(); }, [loadThreads]);
 
-  // ---- Swipeable sidebar (content slides right, drawer underneath) ----
+  // ---- Swipeable sidebar (only the chat slides right, the drawer sits still) ----
   const drawerW = Math.round(Math.min(screenW * 0.82, 360));
   const drawerX = useRef(new Animated.Value(0)).current;
   const openRef = useRef(false);
   const dragStart = useRef(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // Steady 250 ms slide; the backdrop fade follows the same value, so it moves in step.
-  const setDrawer = useCallback((open: boolean) => {
+  // One spring, and guards so a double tap cannot start a second one.
+  const drawerAnimating = useRef(false);
+  const drawerTarget = useRef(false);
+  const setDrawer = useCallback((open: boolean, velocity = 0) => {
+    if (drawerAnimating.current && drawerTarget.current === open) return;
+    if (!drawerAnimating.current && open === openRef.current) return;
     if (open !== openRef.current) tap();
-    openRef.current = open;
-    setDrawerOpen(open);
-    if (open) { Keyboard.dismiss(); loadThreads(); } else { setSearching(false); setSearch(''); }
-    Animated.timing(drawerX, { toValue: open ? drawerW : 0, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    drawerAnimating.current = true;
+    drawerTarget.current = open;
+    if (!open) { setSearching(false); setSearch(''); }
+    Animated.spring(drawerX, {
+      toValue: open ? drawerW : 0,
+      velocity,
+      stiffness: 320,
+      damping: 34,
+      mass: 0.9,
+      overshootClamping: true,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      drawerAnimating.current = false;
+      if (!finished) return;
+      // The open flag lands with the animation, so nothing jumps before it.
+      openRef.current = open;
+      setDrawerOpen(open);
+    });
+    // Keyboard and chat list work come one frame later, so the first frames stay smooth.
+    if (open) requestAnimationFrame(() => { Keyboard.dismiss(); loadThreads(); });
   }, [drawerW, drawerX, loadThreads]);
   const pan = useMemo(() => {
+    // Continue with the same spring from the finger, so a quick flick decides.
     const finish = (dx: number, vx: number) => {
       const pos = clamp(dragStart.current + dx, 0, drawerW);
-      setDrawer(vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2);
+      const open = vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2;
+      // PanResponder gives px/ms; the spring wants px/s.
+      setDrawer(open, clamp(vx * 1000, -2500, 2500));
     };
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, g) => {
         if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
         return openRef.current ? g.dx < 0 : g.dx > 0;
       },
-      onPanResponderGrant: () => { drawerX.stopAnimation(v => { dragStart.current = v; }); },
+      onPanResponderGrant: () => {
+        // The finger takes over, so the spring guard is cleared.
+        drawerAnimating.current = false;
+        drawerTarget.current = openRef.current;
+        drawerX.stopAnimation(v => { dragStart.current = v; });
+      },
       onPanResponderMove: (_, g) => { drawerX.setValue(clamp(dragStart.current + g.dx, 0, drawerW)); },
       onPanResponderRelease: (_, g) => finish(g.dx, g.vx),
       onPanResponderTerminate: (_, g) => finish(g.dx, g.vx),
@@ -429,9 +457,8 @@ function ZenApp({ session }: { session: Session }) {
   }, [threads, search]);
   const current = threads.find(t => t.id === currentId);
 
-  const drawerShift = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [-drawerW * 0.25, 0], extrapolate: 'clamp' });
-  const drawerFade = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0.4, 1], extrapolate: 'clamp' });
-  const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 0.45], extrapolate: 'clamp' });
+  // The backdrop fades on the same value as the slide, so they move together.
+  const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
 
   const renderMessage = ({ item }: { item: ChatMessage }) => {
@@ -478,7 +505,7 @@ function ZenApp({ session }: { session: Session }) {
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]} {...pan.panHandlers}>
       {/* Sidebar */}
-      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, opacity: drawerFade, backgroundColor: c.panel, transform: [{ translateX: drawerShift }] }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
         <View style={styles.drawerHeader}>
           {searching ? (
             <View style={styles.searchField}>
@@ -680,7 +707,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#0B0B0B' },
   main: { flex: 1, backgroundColor: '#0B0B0B', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
   safe: { flex: 1 },
-  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' },
+  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
