@@ -383,7 +383,7 @@ function ZenApp({ session }: { session: Session }) {
     ]);
   }, [currentId, loadThreads, newChat]);
 
-  const send = useCallback(async (override?: string) => {
+  const send = useCallback(async (override?: string, retry = false) => {
     const text = (override ?? draft).trim();
     if (!text || busy) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -391,7 +391,10 @@ function ZenApp({ session }: { session: Session }) {
     setDraft('');
     const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
     const assistantId = newId();
-    const history = [...messages, userMsg];
+    // A retry keeps the user turn that is already on screen, and drops the
+    // failed answer, so the list never shows the same question twice.
+    const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
+    const history = retry ? cleaned : [...cleaned, userMsg];
     setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
     setBusy(true); setStatus(mode === 'thinking' ? 'Thinking' : 'Working');
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
@@ -448,6 +451,13 @@ function ZenApp({ session }: { session: Session }) {
     Speech.speak(clean, { rate: 1.0, onDone: () => setSpeakingId(null), onStopped: () => setSpeakingId(null), onError: () => setSpeakingId(null) });
   }, [speakingId, stopSpeaking]);
 
+  /** Send the last question again after a failure. */
+  const retryLast = useCallback(() => {
+    const last = [...messages].reverse().find(m => m.role === 'user');
+    if (!last || busy) return;
+    send(last.text, true);
+  }, [messages, busy, send]);
+
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
     setAtBottom(contentSize.height - contentOffset.y - layoutMeasurement.height < 120);
@@ -471,9 +481,17 @@ function ZenApp({ session }: { session: Session }) {
     if (!item.text && streaming) {
       return <View style={styles.thinkingRow}><ActivityIndicator size="small" color={ACCENT} /><Text style={styles.thinkingText}>{status || 'Thinking'}</Text></View>;
     }
+    // One plain line, and a tap sends the last question again.
+    if (item.error) {
+      return (
+        <Pressable style={styles.retryRow} onPress={retryLast} accessibilityRole="button" accessibilityLabel="Try again">
+          <Text style={styles.retryText}>Zen could not answer. Tap to try again.</Text>
+        </Pressable>
+      );
+    }
     return (
       <View style={styles.assistantBlock}>
-        <Markdown text={item.text} color={item.error ? '#FF8A8A' : '#F4F4F5'} />
+        <Markdown text={item.text} color="#F4F4F5" />
         {item.upgrade ? (
           <Pressable style={styles.upgradeBtn} onPress={() => Linking.openURL(`${API_BASE}/settings`).catch(() => undefined)}>
             <Text style={styles.upgradeText}>Upgrade</Text>
@@ -775,6 +793,8 @@ const styles = StyleSheet.create({
   userBubble: { maxWidth: '82%', backgroundColor: '#262629', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
   userText: { color: '#F4F4F5', fontSize: 17, lineHeight: 24 },
   assistantBlock: { marginTop: 6, marginBottom: 14 },
+  retryRow: { alignSelf: 'flex-start', marginTop: 6, marginBottom: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(255,69,58,0.12)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,69,58,0.4)' },
+  retryText: { color: '#FF8A8A', fontSize: 15 },
   thinkingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14 },
   thinkingText: { color: '#A1A1AA', fontSize: 15 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
