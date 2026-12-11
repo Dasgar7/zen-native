@@ -6,6 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID } from './env';
 import { ApiError, signInWithGoogleIdToken, type Session } from './api';
 import { GoogleMark } from './GoogleMark';
+import { useAuth } from './auth';
 
 /** Google needs one client ID per platform. Without it the button must not crash the screen. */
 export const googleConfigured =
@@ -58,6 +59,8 @@ export function GoogleContinueButton({ onSession, onError }: { onSession: (sessi
 const GENERIC_ERROR = 'Google sign in did not work. Please try again.';
 
 function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session) => void; onError: (message: string) => void }) {
+  // When this device already has an account, the Google account joins it.
+  const { linkToken } = useAuth();
   const [busy, setBusy] = useState(false);
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     clientId: GOOGLE_WEB_CLIENT_ID || undefined,
@@ -83,7 +86,7 @@ function GoogleLiveButton({ onSession, onError }: { onSession: (session: Session
       let alive = true;
       (async () => {
         try {
-          const session = await signInWithGoogleIdToken(idToken);
+          const session = await signInWithGoogleIdToken(idToken, linkToken || undefined);
           if (alive) onSession(session);
         } catch (err) {
           if (alive) onError(err instanceof ApiError ? err.message : GENERIC_ERROR);
