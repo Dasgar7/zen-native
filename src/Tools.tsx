@@ -1,7 +1,7 @@
 /** Tools: the connector list. Connect with OAuth or a pasted key. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Animated, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -10,6 +10,8 @@ import { SymbolView } from 'expo-symbols';
 import { BlurView } from 'expo-blur';
 import Svg, { Path } from 'react-native-svg';
 import { brandLogo, type BrandLogo } from './brandLogos';
+import { FullColorLogo, hasFullColorLogo } from './brandFullColor';
+import { PREVIEW_MODE } from './preview';
 import { ApiError, listConnectors, removeConnector, saveConnectorKey, startConnector, type ConnectorInfo } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
@@ -26,6 +28,14 @@ const LOGO_KEYS: Record<string, string> = {
 
 /** The one place that maps a connector id to its real brand logo. */
 export const logoFor = (id: string): BrandLogo | undefined => brandLogo(LOGO_KEYS[id] || id);
+
+/** Connector id to the full-colour mark file. Gmail keeps its own red mark. */
+const FULL_KEYS: Record<string, string> = {
+  gmail: 'gmail',
+  'google-calendar': 'googlecalendar',
+  'google-drive': 'googledrive',
+};
+export const fullColorId = (id: string): string => FULL_KEYS[id] || id;
 
 /** One grey line under each name: what Zen can do with that tool. */
 const DESCRIPTIONS: Record<string, string> = {
@@ -90,18 +100,40 @@ function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; an
   return <Text style={{ color, fontSize: size - 3, lineHeight: size + 2 }}>{android}</Text>;
 }
 
-/** The rounded dark tile with the real brand mark; a plain glyph only if a logo is missing. */
+/**
+ * The rounded dark tile with the real brand mark. Brands with a multi-colour
+ * mark use it; the others keep the single-colour path, and a plain glyph is
+ * the last fallback.
+ */
 function ConnectorTile({ id, size = 52 }: { id: string; size?: number }) {
   const logo = logoFor(id);
+  const full = fullColorId(id);
   const radius = Math.round(size * 0.27);
   return (
     <View style={[styles.tile, { width: size, height: size, borderRadius: radius }]}>
-      {logo
-        ? <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
-        : <Glyph ios="square.grid.2x2" android="▦" size={size * 0.42} color="#F4F4F5" />}
+      {hasFullColorLogo(full)
+        ? <FullColorLogo id={full} size={Math.round(size * 0.54)} />
+        : logo
+          ? <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24"><Path d={logo.path} fill={logo.color} /></Svg>
+          : <Glyph ios="square.grid.2x2" android="▦" size={size * 0.42} color="#F4F4F5" />}
     </View>
   );
 }
+
+/**
+ * Stand-in list for the screenshot build only: the preview session has no
+ * server, so the page would otherwise show a spinner forever.
+ */
+const PREVIEW_ITEMS: ConnectorInfo[] = [
+  { id: 'github', name: 'GitHub', kind: 'oauth', available: true, connected: false },
+  { id: 'gmail', name: 'Gmail', kind: 'oauth', available: true, connected: false },
+  { id: 'google-calendar', name: 'Google Calendar', kind: 'oauth', available: true, connected: false },
+  { id: 'google-drive', name: 'Google Drive', kind: 'oauth', available: true, connected: false },
+  { id: 'slack', name: 'Slack', kind: 'oauth', available: true, connected: false },
+  { id: 'figma', name: 'Figma', kind: 'oauth', available: true, connected: false },
+  { id: 'airtable', name: 'Airtable', kind: 'key', available: true, connected: false },
+  { id: 'notion', name: 'Notion', kind: 'key', available: true, connected: false },
+];
 
 async function openInBrowser(url: string) {
   const browser = WebBrowser as unknown as { openBrowserSession?: (u: string) => Promise<unknown> };
@@ -123,10 +155,22 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
   const [keyDraft, setKeyDraft] = useState('');
   const [sheetFor, setSheetFor] = useState<ConnectorInfo | null>(null);
   const [query, setQuery] = useState('');
+  const [headerHeight, setHeaderHeight] = useState(52);
+  const [keyboardUp, setKeyboardUp] = useState(false);
 
   const token = session?.token;
 
+  // The search field must stay above the keyboard, so the page moves with it.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEvent, () => setKeyboardUp(true));
+    const hide = Keyboard.addListener(hideEvent, () => setKeyboardUp(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+
   const load = useCallback(async () => {
+    if (PREVIEW_MODE) { setItems(PREVIEW_ITEMS); setError(''); return; }
     if (!token) return;
     try {
       const res = await listConnectors(token);
@@ -212,13 +256,14 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
 
   const openSheet = useCallback((item: ConnectorInfo) => {
     tap();
+    Keyboard.dismiss();
     setSheetFor(item);
   }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
-      <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + 6 }]} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
         <Pressable onPress={() => { tap(); onClose(); }} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} style={styles.back}>
           <Glyph ios="chevron.left" android="‹" size={22} color={c.text} />
         </Pressable>
@@ -226,10 +271,18 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
         <View style={styles.back} />
       </View>
 
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+      >
       <ScrollView
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 96 }}
+        // Room for the floating search field, so the last row is never covered.
+        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 88 }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        onScrollBeginDrag={Keyboard.dismiss}
       >
         <Text style={[styles.lead, { color: c.sub }]}>
           Connect your apps. Zen can read them and do the tasks you allow. It asks before it sends or changes anything.
@@ -292,8 +345,8 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
         )}
       </ScrollView>
 
-      {/* Search pill, floating above the home bar */}
-      <View style={[styles.searchWrap, { bottom: insets.bottom + 12 }]}>
+      {/* Search pill, floating above the home bar or just above the keyboard */}
+      <View style={[styles.searchWrap, { bottom: keyboardUp ? 12 : insets.bottom + 12 }]}>
         <BlurView tint="dark" intensity={40} style={styles.searchPill}>
           <Glyph ios="magnifyingglass" android="⌕" size={17} color={c.sub} />
           <TextInput
@@ -313,6 +366,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
           ) : null}
         </BlurView>
       </View>
+      </KeyboardAvoidingView>
 
       <ToolSheet
         item={sheetFor}
