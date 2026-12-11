@@ -12,6 +12,7 @@ import { ensureSupabaseUser } from './supabase.js';
 import { BadImageError, decodeImage, readAvatar, writeAvatar } from './avatar.js';
 import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
 import { authorizeUrl, exchangeCode, providerConfig, signState, verifyState } from './oauth.js';
+import { buildContents, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode } from './chat.js';
 
 export type BuildOptions = {
   env: Env;
@@ -26,6 +27,8 @@ export type BuildOptions = {
   profile?: BotProfileApi;
   now?: () => number;
   log?: BotLogger;
+  /** The Gemini call. Tests pass a fake; production uses the global fetch. */
+  geminiFetch?: typeof fetch;
 };
 
 type PublicUser = {
@@ -204,6 +207,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     keypad: shareNumberKeyboard().keyboard.length,
     googleConfigured: hasGoogleConfig(env.googleClientIds),
     supabaseConfigured: Boolean(env.supabaseUrl && env.supabaseServiceRoleKey && env.supabaseJwtSecret),
+    chatConfigured: Boolean(env.geminiApiKey),
   }));
 
   app.post('/auth/phone/start', async (request, reply) => {
@@ -298,6 +302,78 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!bytes) return reply.status(404).send({ error: { code: 'not_found', message: 'No photo for this account.' } });
     reply.header('Cache-Control', 'public, max-age=300');
     return reply.type('image/jpeg').send(bytes);
+  });
+
+  // ---- Chat ----
+  // The app posts its message and reads one SSE stream of text deltas.
+  app.post('/api/chat', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+    // The app shows the plain "error" string, so these answers skip the shared
+    // error handler and send a flat message.
+    const header = request.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return reply.status(401).send({ error: 'Sign in first.' });
+    const claims = await verifySession(env, token);
+    if (!claims) return reply.status(401).send({ error: 'Your session expired. Sign in again.' });
+    const user = await store.get(claims.sub);
+    if (!user) return reply.status(401).send({ error: 'This account no longer exists.' });
+    if (!env.geminiApiKey) return reply.status(503).send({ error: 'Chat is not configured yet.' });
+
+    const body = request.body;
+    if (!body || typeof body !== 'object') return reply.status(400).send({ error: 'Send a JSON object.' });
+    const input = body as Record<string, unknown>;
+    const messages = Array.isArray(input.messages) ? (input.messages as ChatMessageInput[]) : [];
+    const contents = buildContents(messages);
+    if (!contents.length) return reply.status(400).send({ error: 'Send a message first.' });
+    const mode: ChatMode = input.mode === 'think' ? 'think' : 'instant';
+    const threadId = typeof input.threadId === 'string' ? input.threadId.slice(0, 200) : '';
+
+    // From here we own the socket: headers first, then one event per delta.
+    reply.hijack();
+    const raw = reply.raw;
+    const origin = request.headers.origin;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      ...(origin && env.corsOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
+    });
+
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    request.raw.on('close', stop);
+
+    let sent = 0;
+    const send = (event: Record<string, unknown>) => {
+      raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    const finish = () => {
+      raw.write('data: [DONE]\n\n');
+      raw.end();
+      request.raw.off('close', stop);
+    };
+
+    try {
+      await streamGemini({
+        apiKey: env.geminiApiKey,
+        mode,
+        systemInstruction: systemPrompt(user.name),
+        contents,
+        signal: controller.signal,
+        fetchImpl: options.geminiFetch,
+        onDelta: delta => {
+          if (!delta) return;
+          sent += delta.trim().length;
+          send({ type: 'text-delta', delta });
+        },
+      });
+      if (!sent) send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
+    } catch (err) {
+      // The key and the raw Google error stay in this log line only.
+      log.warn(`Chat ${threadId || '-'} failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (!raw.writableEnded) send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
+    }
+    if (!raw.writableEnded) finish();
   });
 
   // ---- Connectors ----
