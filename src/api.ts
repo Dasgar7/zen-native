@@ -107,11 +107,16 @@ export const startPhoneSignIn = (countryCode: string, phone: string) =>
 export const phoneSignInStatus = (token: string) =>
   request<{ status: LinkStatus }>('GET', `/auth/phone/status/${encodeURIComponent(token)}`);
 
-export const verifyPhoneCode = (phone: string, code: string) =>
-  post<Session>('/auth/phone/verify', { phone, code });
+/**
+ * The code signs in a new user, or adds the number to the account of the
+ * token we pass, so both routes end on one user id.
+ */
+export const verifyPhoneCode = (phone: string, code: string, token?: string) =>
+  request<Session>('POST', '/auth/phone/verify', { phone, code }, token);
 
-export const signInWithGoogleIdToken = (idToken: string) =>
-  post<Session>('/auth/google', { idToken });
+/** Same for Google: a token links the Google account to that user. */
+export const signInWithGoogleIdToken = (idToken: string, token?: string) =>
+  request<Session>('POST', '/auth/google', { idToken }, token);
 
 /** The account as the server has it (name and photo may be newer than the session). */
 export const fetchMe = (token: string) => request<{ user: SessionUser }>('GET', '/auth/me', undefined, token);
