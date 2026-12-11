@@ -12,7 +12,9 @@ import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
 import { BlurView } from 'expo-blur';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { GlassCircleButton, SendButton, type ChatMode } from './NativeControls';
+import { GlassCircleButton, type ChatMode } from './NativeControls';
+import { AuroraGlow, GlassOrb, WinterSendOrb, WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
+import { PREVIEW_MODE } from './src/preview';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
 import { Markdown } from './src/Markdown';
@@ -172,6 +174,8 @@ function ZenApp({ session }: { session: Session }) {
   // ---- "Make it yours" shows once per account ----
   const [onboard, setOnboard] = useState<'unknown' | 'show' | 'hidden'>('unknown');
   useEffect(() => {
+    // The screenshot build has no account, so it never shows "Make it yours".
+    if (PREVIEW_MODE) { setOnboard('hidden'); return; }
     AsyncStorage.getItem(`zen.onboarded.${session.user.id}`)
       .then(value => setOnboard(value ? 'hidden' : 'show'))
       .catch(() => setOnboard('hidden'));
@@ -193,7 +197,12 @@ function ZenApp({ session }: { session: Session }) {
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
-  useEffect(() => { const t = setTimeout(() => inputRef.current?.focus(), 450); return () => clearTimeout(t); }, []);
+  // The screenshot build opens on the closed bar, so the flow can tap it.
+  useEffect(() => {
+    if (PREVIEW_MODE) return;
+    const t = setTimeout(() => inputRef.current?.focus(), 450);
+    return () => clearTimeout(t);
+  }, []);
   const [mode, setMode] = useState<ChatMode>('fast');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -229,15 +238,36 @@ function ZenApp({ session }: { session: Session }) {
   // Keep the grown bar fully visible above the keyboard. On a short screen it
   // shrinks to 88 instead of 100.
   const grownBar = useMemo(() => {
-    if (!keyboardHeight || !headerHeight) return 100;
+    if (!keyboardHeight || !headerHeight) return 102;
     const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
-    return room >= 100 ? 100 : 88;
+    return room >= 102 ? 102 : 90;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
-  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [56, grownBar], extrapolate: 'clamp' });
-  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 22], extrapolate: 'clamp' });
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
+  // The tall bar takes the 30 pt radius and the 46 pt orbs of the design.
+  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 30], extrapolate: 'clamp' });
   const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
   const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
-  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 56], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
+
+  // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
+  const [focused, setFocused] = useState(false);
+  const [winterMounted, setWinterMounted] = useState(false);
+  const winterFade = useRef(new Animated.Value(0)).current;
+  const [barWidth, setBarWidth] = useState(Math.round(screenW - 24));
+  const reduceMotion = useReduceMotion();
+  const tall = focused || draft.trim().length > 0;
+  const winterSpin = useAuroraSpin(tall || winterMounted, reduceMotion);
+  useEffect(() => {
+    if (tall) setWinterMounted(true);
+    const anim = Animated.timing(winterFade, {
+      toValue: tall ? 1 : 0,
+      duration: tall ? 260 : 200,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    anim.start(({ finished }) => { if (finished && !tall) setWinterMounted(false); });
+    return () => anim.stop();
+  }, [tall, winterFade]);
   // When the bar is open the "+" leaves the text line, so the text starts at the
   // left edge of the bar (20 pt), in line with the "+" below it.
   const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: 'clamp' });
@@ -254,53 +284,58 @@ function ZenApp({ session }: { session: Session }) {
   const drawerX = useRef(new Animated.Value(0)).current;
   const openRef = useRef(false);
   const dragStart = useRef(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  // One spring, and guards so a double tap cannot start a second one.
+  // The open state lands at the start, so the dim layer and the menu button
+  // answer at once and the panel follows the finger without a hop.
+  const [drawerActive, setDrawerActive] = useState(false);
+  const [drawerSliding, setDrawerSliding] = useState(false);
+  // Guards so a double tap cannot start a second run.
   const drawerAnimating = useRef(false);
   const drawerTarget = useRef(false);
-  const setDrawer = useCallback((open: boolean, velocity = 0) => {
+  const setDrawer = useCallback((open: boolean, from = -1) => {
     if (drawerAnimating.current && drawerTarget.current === open) return;
-    if (!drawerAnimating.current && open === openRef.current) return;
+    if (!drawerAnimating.current && open === openRef.current && from < 0) return;
     if (open !== openRef.current) tap();
+    openRef.current = open;
     drawerAnimating.current = true;
     drawerTarget.current = open;
-    if (!open) { setSearching(false); setSearch(''); }
-    Animated.spring(drawerX, {
+    setDrawerActive(open);
+    setDrawerSliding(true);
+    if (!open) { setSearching(false); setSearch(''); Keyboard.dismiss(); }
+    Animated.timing(drawerX, {
       toValue: open ? drawerW : 0,
-      velocity,
-      stiffness: 320,
-      damping: 34,
-      mass: 0.9,
-      overshootClamping: true,
+      // A steady 250 ms both ways: no jump at the start, no snap at the end.
+      duration: 250,
+      easing: Easing.inOut(Easing.quad),
       useNativeDriver: true,
     }).start(({ finished }) => {
       drawerAnimating.current = false;
+      setDrawerSliding(false);
       if (!finished) return;
-      // The open flag lands with the animation, so nothing jumps before it.
-      openRef.current = open;
-      setDrawerOpen(open);
+      // The chat list loads after the run, so no network re-render lands mid-slide.
+      if (open) loadThreads();
     });
-    // Keyboard and chat list work come one frame later, so the first frames stay smooth.
-    if (open) requestAnimationFrame(() => { Keyboard.dismiss(); loadThreads(); });
   }, [drawerW, drawerX, loadThreads]);
   const pan = useMemo(() => {
-    // Continue with the same spring from the finger, so a quick flick decides.
     const finish = (dx: number, vx: number) => {
       const pos = clamp(dragStart.current + dx, 0, drawerW);
-      const open = vx > 0.3 ? true : vx < -0.3 ? false : pos > drawerW / 2;
-      // PanResponder gives px/ms; the spring wants px/s.
-      setDrawer(open, clamp(vx * 1000, -2500, 2500));
+      const open = vx > 0.35 ? true : vx < -0.35 ? false : pos > drawerW / 2;
+      setDrawer(open, pos);
     };
     return PanResponder.create({
       onMoveShouldSetPanResponderCapture: (_, g) => {
         if (Math.abs(g.dx) < 12 || Math.abs(g.dx) < Math.abs(g.dy) * 1.5) return false;
         return openRef.current ? g.dx < 0 : g.dx > 0;
       },
-      onPanResponderGrant: () => {
-        // The finger takes over, so the spring guard is cleared.
+      onPanResponderGrant: (_, g) => {
+        // The finger takes over from the same point on screen.
         drawerAnimating.current = false;
         drawerTarget.current = openRef.current;
-        drawerX.stopAnimation(v => { dragStart.current = v; });
+        setDrawerSliding(true);
+        drawerX.stopAnimation();
+        // The responder only starts after 12 px, so the baseline is the value
+        // the panel had when the gesture began, not where the finger is now.
+        dragStart.current = (openRef.current ? drawerW : 0) - g.dx;
+        drawerX.stopAnimation(value => { dragStart.current = value - g.dx; });
       },
       onPanResponderMove: (_, g) => { drawerX.setValue(clamp(dragStart.current + g.dx, 0, drawerW)); },
       onPanResponderRelease: (_, g) => finish(g.dx, g.vx),
@@ -472,7 +507,7 @@ function ZenApp({ session }: { session: Session }) {
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]} {...pan.panHandlers}>
       {/* Sidebar */}
-      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerOpen ? 'auto' : 'none'}>
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerActive ? 'auto' : 'none'}>
         <View style={styles.drawerHeader}>
           {searching ? (
             <View style={styles.searchField}>
@@ -521,16 +556,18 @@ function ZenApp({ session }: { session: Session }) {
         </Pressable>
       </Animated.View>
 
-      {/* Main */}
+      {/* Main. The shadow sits on a still view: iOS would redraw it every frame
+          on the view that slides. */}
+      <View style={styles.mainShadow} pointerEvents="box-none">
       <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
             {/* Same glass as the sidebar search button, so all three match. */}
-            <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)}>
+            <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
               <MenuGlyph size={22} />
             </GlassCircleButton>
             <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-            <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" onPress={newChat}>
+            <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
               <ComposeGlyph size={22} />
             </GlassCircleButton>
           </View>
@@ -573,10 +610,19 @@ function ZenApp({ session }: { session: Session }) {
 
               {/* Message bar, pinned to the bottom */}
               <View style={styles.composerWrap}>
+                {winterMounted ? (
+                  <AuroraGlow width={barWidth} height={grownBar} radius={30} focused={focused} spin={winterSpin} reduce={reduceMotion} />
+                ) : null}
                 <View style={styles.barShadow}>
-                <Animated.View style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}>
+                <Animated.View
+                  onLayout={e => {
+                    const next = Math.round(e.nativeEvent.layout.width);
+                    if (next > 0 && next !== barWidth) setBarWidth(next);
+                  }}
+                  style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
+                >
                   {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
-                  <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  {drawerSliding ? null : <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />}
                   <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.05)' }]} />
                   <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
                     <Defs>
@@ -588,6 +634,20 @@ function ZenApp({ session }: { session: Session }) {
                     </Defs>
                     <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenBarSheen)" />
                   </Svg>
+                  {/* The tall state only: aurora rim, ice facets, frost, snow. */}
+                  {winterMounted ? (
+                    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
+                      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.86)' }]} />
+                      <WinterSurface
+                        width={barWidth}
+                        height={grownBar}
+                        radius={30}
+                        spin={winterSpin}
+                        reduce={reduceMotion}
+                        base="rgba(8,14,22,0.86)"
+                      />
+                    </Animated.View>
+                  ) : null}
                   <View style={styles.barRow}>
                     <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
                       <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
@@ -598,13 +658,19 @@ function ZenApp({ session }: { session: Session }) {
                       ref={inputRef}
                       value={draft}
                       onChangeText={setDraft}
-                      onFocus={() => grow(1)}
-                      onBlur={() => grow(0)}
+                      onFocus={() => { setFocused(true); grow(1); }}
+                      onBlur={() => { setFocused(false); grow(0); }}
                       placeholder="Ask Zen"
-                      placeholderTextColor={c.sub}
+                      placeholderTextColor={tall ? 'rgba(190,215,240,0.5)' : c.sub}
+                      selectionColor="#29D9FF"
                       multiline
                       maxLength={20000}
-                      style={[styles.input, { color: c.text }]}
+                      style={[styles.input, {
+                        color: tall ? '#EEF6FF' : c.text,
+                        fontSize: tall ? 19 : 17,
+                        lineHeight: tall ? 26 : 22,
+                        maxHeight: tall ? 160 : 120,
+                      }]}
                       keyboardAppearance="dark"
                       accessibilityLabel="Message Zen"
                     />
@@ -618,14 +684,14 @@ function ZenApp({ session }: { session: Session }) {
                     </Animated.View>
                   </View>
                   <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                    <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
+                    <GlassOrb size={46} label="Options" spin={winterSpin} onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
                       <PlusGlyph size={22} />
-                    </GlassCircle>
+                    </GlassOrb>
                     <View style={{ flex: 1 }} />
-                    <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                    <GlassOrb size={46} label="Voice input" spin={winterSpin} onPress={() => inputRef.current?.focus()}>
                       <MicGlyph size={22} />
-                    </GlassCircle>
-                    <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={44} />
+                    </GlassOrb>
+                    <WinterSendOrb size={46} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
                   </Animated.View>
                 </Animated.View>
                 </View>
@@ -633,10 +699,11 @@ function ZenApp({ session }: { session: Session }) {
             </KeyboardAvoidingView>
           </Animated.View>
         </SafeAreaView>
-        <Animated.View pointerEvents={drawerOpen ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
+        <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
         </Animated.View>
       </Animated.View>
+      </View>
 
       {/* Sources sheet */}
       <Modal visible={!!sourcesFor} animationType="slide" presentationStyle="pageSheet" transparent={Platform.OS !== 'ios'} onRequestClose={() => setSourcesFor(null)}>
@@ -688,7 +755,8 @@ function ZenApp({ session }: { session: Session }) {
 const styles = StyleSheet.create({
   boot: { flex: 1, backgroundColor: '#000000' },
   root: { flex: 1, backgroundColor: '#0B0B0B' },
-  main: { flex: 1, backgroundColor: '#0B0B0B', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
+  main: { flex: 1, backgroundColor: '#0B0B0B' },
+  mainShadow: { flex: 1, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
   safe: { flex: 1 },
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
@@ -722,7 +790,7 @@ const styles = StyleSheet.create({
   barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
   bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
-  barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
   barSecond: { overflow: 'hidden', gap: 4 },
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 0, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 
