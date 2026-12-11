@@ -48,47 +48,73 @@ export async function streamChat(opts: {
   const messages = opts.history
     .filter(m => m.text.trim() && !m.error)
     .map(m => ({ id: m.id, role: m.role, parts: [{ type: 'text', text: m.text }] }));
-  const res = await expoFetch(`${API_BASE}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${opts.token}` },
-    body: JSON.stringify({ messages, threadId: opts.threadId, mode: opts.mode }),
-    signal: opts.signal,
-  });
-  if (!res.ok) {
-    let message = `Zen couldn’t answer (error ${res.status}).`;
-    try { const j = await res.json(); if (j?.error) message = j.error; } catch { /* ignore */ }
-    throw new Error(message);
-  }
-  if (!res.body) throw new Error('Zen returned an empty response.');
-  const reader = res.body.getReader();
-  const decoder = makeDecoder();
-  let buffer = '';
-  const handle = (line: string) => {
-    if (!line.startsWith('data:')) return;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
-    let ev: Record<string, any>;
-    try { ev = JSON.parse(payload); } catch { return; }
-    switch (ev.type) {
-      case 'text-delta': if (typeof ev.delta === 'string') opts.onText(ev.delta); break;
-      case 'source-url': if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title }); break;
-      case 'data-research-step': if (ev.data) opts.onStep(ev.data as Step); break;
-      case 'data-upgrade': opts.onUpgrade(); break;
-      case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
-    }
+  // The screen must never spin forever: 30 s with no data stops the call, and
+  // 2 minutes stops it in any case.
+  const guard = new AbortController();
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopGuard = () => { timedOut = true; guard.abort(); };
+  const armIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(stopGuard, 30_000);
   };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, idx).replace(/\r$/, '');
-      buffer = buffer.slice(idx + 1);
-      handle(line);
+  const onAbort = () => guard.abort();
+  if (opts.signal.aborted) onAbort();
+  else opts.signal.addEventListener('abort', onAbort);
+  armIdle();
+  const hardTimer = setTimeout(stopGuard, 120_000);
+
+  try {
+    const res = await expoFetch(`${API_BASE}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${opts.token}` },
+      body: JSON.stringify({ messages, threadId: opts.threadId, mode: opts.mode }),
+      signal: guard.signal,
+    });
+    if (!res.ok) {
+      let message = `Zen couldn’t answer (error ${res.status}).`;
+      try { const j = await res.json(); if (j?.error) message = j.error; } catch { /* ignore */ }
+      throw new Error(message);
     }
+    if (!res.body) throw new Error('Zen returned an empty response.');
+    const reader = res.body.getReader();
+    const decoder = makeDecoder();
+    let buffer = '';
+    const handle = (line: string) => {
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let ev: Record<string, any>;
+      try { ev = JSON.parse(payload); } catch { return; }
+      switch (ev.type) {
+        case 'text-delta': if (typeof ev.delta === 'string') opts.onText(ev.delta); break;
+        case 'source-url': if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title }); break;
+        case 'data-research-step': if (ev.data) opts.onStep(ev.data as Step); break;
+        case 'data-upgrade': opts.onUpgrade(); break;
+        case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
+      }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      armIdle();
+      buffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, idx).replace(/\r$/, '');
+        buffer = buffer.slice(idx + 1);
+        handle(line);
+      }
+    }
+    if (buffer) handle(buffer);
+  } catch (err) {
+    if (timedOut && !opts.signal.aborted) throw new Error('Zen could not answer. Tap to try again.');
+    throw err;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    clearTimeout(hardTimer);
+    opts.signal.removeEventListener('abort', onAbort);
   }
-  if (buffer) handle(buffer);
 }
 
 export function domainOf(url: string) {
