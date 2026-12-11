@@ -109,39 +109,6 @@ function GlassCircle({ size, label, onPress, children, style }: {
   );
 }
 
-/**
- * Soft glass disk for the two top buttons only: strong blur, a very soft edge,
- * a light shine at the top that fades down, and a shadow so it floats.
- */
-function GlassHeaderButton({ size, label, onPress, children }: {
-  size: number; label: string; onPress: () => void; children: React.ReactNode;
-}) {
-  const r = size / 2;
-  return (
-    <Pressable
-      onPress={() => { tap(); onPress(); }}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={4}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.7 : 1 }, styles.headerFloat]}
-    >
-      <BlurView tint="dark" intensity={85} style={[styles.headerGlass, { borderRadius: r }]}>
-        <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" pointerEvents="none">
-          <Defs>
-            <LinearGradient id="zenShine" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.26} />
-              <Stop offset="0.45" stopColor="#FFFFFF" stopOpacity={0.06} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-            </LinearGradient>
-          </Defs>
-          <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenShine)" />
-        </Svg>
-        {children}
-      </BlurView>
-    </Pressable>
-  );
-}
-
 function greeting(name: string) {
   const h = new Date().getHours();
   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
@@ -558,13 +525,14 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
-            <GlassHeaderButton size={48} label="Open chats" onPress={() => setDrawer(!openRef.current)}>
+            {/* Same glass as the sidebar search button, so all three match. */}
+            <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" onPress={() => setDrawer(!openRef.current)}>
               <MenuGlyph size={22} />
-            </GlassHeaderButton>
+            </GlassCircleButton>
             <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-            <GlassHeaderButton size={48} label="New chat" onPress={newChat}>
+            <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" onPress={newChat}>
               <ComposeGlyph size={22} />
-            </GlassHeaderButton>
+            </GlassCircleButton>
           </View>
 
           <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
@@ -605,7 +573,21 @@ function ZenApp({ session }: { session: Session }) {
 
               {/* Message bar, pinned to the bottom */}
               <View style={styles.composerWrap}>
-                <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}>
+                <View style={styles.barShadow}>
+                <Animated.View style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}>
+                  {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
+                  <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
+                  <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.05)' }]} />
+                  <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.16} />
+                        <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.04} />
+                        <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenBarSheen)" />
+                  </Svg>
                   <View style={styles.barRow}>
                     <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
                       <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
@@ -646,6 +628,7 @@ function ZenApp({ session }: { session: Session }) {
                     <SendButton busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} size={44} />
                   </Animated.View>
                 </Animated.View>
+                </View>
               </View>
             </KeyboardAvoidingView>
           </Animated.View>
@@ -712,8 +695,6 @@ const styles = StyleSheet.create({
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
   glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
-  headerFloat: { backgroundColor: 'rgba(255,255,255,0.06)', shadowColor: '#000000', shadowOpacity: 0.38, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 10 },
-  headerGlass: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)' },
   headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
 
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
@@ -738,7 +719,9 @@ const styles = StyleSheet.create({
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
   composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
+  barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
   bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
+  barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
   barSecond: { overflow: 'hidden', gap: 4 },
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 0, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
