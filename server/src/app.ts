@@ -7,7 +7,7 @@ import { BotHandler, shareNumberKeyboard, type BotApi, type BotLogger, type BotP
 import { InvalidPhoneError, normalizeE164, toE164 } from './phone.js';
 import { UserStore, type UserRecord } from './store.js';
 import { signSession, verifySession } from './token.js';
-import { GoogleNotConfiguredError, InvalidGoogleTokenError, verifyGoogleIdToken, hasGoogleConfig } from './google.js';
+import { GoogleNotConfiguredError, InvalidGoogleTokenError, verifyGoogleIdToken, hasGoogleConfig, type GoogleIdentity } from './google.js';
 import { ensureSupabaseUser } from './supabase.js';
 import { BadImageError, decodeImage, readAvatar, writeAvatar } from './avatar.js';
 import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
@@ -29,6 +29,8 @@ export type BuildOptions = {
   log?: BotLogger;
   /** The Gemini call. Tests pass a fake; production uses the global fetch. */
   geminiFetch?: typeof fetch;
+  /** Google ID token check. Tests pass a fake; production verifies against Google. */
+  verifyGoogle?: (idToken: string, clientIds: string[]) => Promise<GoogleIdentity>;
 };
 
 type PublicUser = {
@@ -56,6 +58,12 @@ class ApiError extends Error {
 }
 
 const bad = (code: string, message: string) => new ApiError(400, code, message);
+const conflict = (code: string, message: string) => new ApiError(409, code, message);
+
+/** The exact words the app shows when a number or an email belongs to someone else. */
+const PHONE_TAKEN = 'This phone is already used by another Zen account.';
+const EMAIL_TAKEN = 'This email is already used by another Zen account.';
+const GOOGLE_TAKEN = 'This Google account is already used by another Zen account.';
 
 /** A tiny page shown in the browser when an OAuth flow returns. */
 const htmlPage = (message: string) => {
@@ -146,16 +154,73 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     return reply.send({ token, tokenType: 'Bearer', expiresAt, user: publicUser(user, provider) });
   };
 
-  const resolvePhoneUser = async (phone: string): Promise<UserRecord> => {
+  /** A valid session, when the request has one. A bad token is simply no session. */
+  const optionalUser = async (request: FastifyRequest): Promise<UserRecord | undefined> => {
+    const header = request.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return undefined;
+    const claims = await verifySession(env, token);
+    if (!claims) return undefined;
+    return store.get(claims.sub);
+  };
+
+  /**
+   * The phone is the key. A signed in user keeps their id, so the chats stay
+   * in one place. A number that already belongs to another user is refused.
+   */
+  const resolvePhoneUser = async (phone: string, link?: UserRecord): Promise<UserRecord> => {
+    if (link) {
+      if (link.phone && link.phone !== phone) {
+        throw conflict('phone_taken', 'This account already has another phone number.');
+      }
+      const owner = await store.byPhone(phone);
+      if (owner && owner.id !== link.id) throw conflict('phone_taken', PHONE_TAKEN);
+      const updated = await store.update(link.id, {
+        phone,
+        providers: link.providers.includes('phone') ? link.providers : [...link.providers, 'phone'],
+      });
+      return store.touch(updated || link);
+    }
     const existing = await store.byPhone(phone);
     if (existing) return store.touch(existing);
     const supabaseId = await ensureSupabaseUser(env, { phone }, log.warn);
     return store.create({ id: supabaseId ?? undefined, providers: ['phone'], phone });
   };
 
-  const resolveGoogleUser = async (identity: { sub: string; email?: string; name?: string; picture?: string }): Promise<UserRecord> => {
-    const existing = (await store.byGoogleSub(identity.sub)) || (identity.email ? await store.byEmail(identity.email) : undefined);
+  /**
+   * The Google subject is the key, with the verified email as a second key for a
+   * phone account that already gave that email. Names are never used to match.
+   * Linking keeps the user id, so the chats do not split. Nothing that already
+   * belongs to another user is moved.
+   */
+  const resolveGoogleUser = async (identity: GoogleIdentity, link?: UserRecord): Promise<UserRecord> => {
+    const email = identity.email?.trim().toLowerCase();
+    const bySub = await store.byGoogleSub(identity.sub);
+    const byEmail = email ? await store.byEmail(email) : undefined;
+
+    if (link) {
+      if (bySub && bySub.id !== link.id) throw conflict('google_taken', GOOGLE_TAKEN);
+      if (byEmail && byEmail.id !== link.id) throw conflict('email_taken', EMAIL_TAKEN);
+      if (link.googleSub && link.googleSub !== identity.sub) {
+        throw conflict('google_taken', 'This account is already linked to another Google account.');
+      }
+      if (link.email && email && link.email.toLowerCase() !== email) {
+        throw conflict('email_taken', 'This account already has another email.');
+      }
+      const updated = await store.update(link.id, {
+        googleSub: link.googleSub || identity.sub,
+        email: link.email || identity.email,
+        name: link.name || identity.name,
+        avatarUrl: link.avatarUrl || identity.picture,
+        providers: link.providers.includes('google') ? link.providers : [...link.providers, 'google'],
+      });
+      return store.touch(updated || link);
+    }
+
+    const existing = bySub || byEmail;
     if (existing) {
+      // Another Google account already owns this user: do not take it over.
+      if (existing.googleSub && existing.googleSub !== identity.sub) throw conflict('google_taken', GOOGLE_TAKEN);
       return store.touch(await store.update(existing.id, {
         googleSub: existing.googleSub || identity.sub,
         email: existing.email || identity.email,
@@ -174,6 +239,8 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       avatarUrl: identity.picture,
     });
   };
+
+  const verifyGoogle = options.verifyGoogle ?? verifyGoogleIdToken;
 
   const bearer = async (request: FastifyRequest) => {
     const header = request.headers.authorization || '';
@@ -238,7 +305,9 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     switch (result.status) {
       case 'ok': {
         if (!result.phone) throw bad('code_not_found', 'That code is no longer valid. Send a new one.');
-        const user = await resolvePhoneUser(result.phone);
+        // A signed in user adds this number to the account they already have.
+        const link = await optionalUser(request);
+        const user = await resolvePhoneUser(result.phone, link);
         return withSession(reply, user, 'phone');
       }
       case 'invalid':
@@ -255,8 +324,10 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   app.post('/auth/google', async (request, reply) => {
     const body = objectBody(request);
     const idToken = stringField(body, 'idToken');
-    const identity = await verifyGoogleIdToken(idToken, env.googleClientIds);
-    const user = await resolveGoogleUser(identity);
+    const identity = await verifyGoogle(idToken, env.googleClientIds);
+    // A signed in phone user links this Google account to the same user id.
+    const link = await optionalUser(request);
+    const user = await resolveGoogleUser(identity, link);
     return withSession(reply, user, 'google');
   });
 
