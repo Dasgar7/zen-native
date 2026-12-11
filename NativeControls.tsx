@@ -103,8 +103,10 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
  * Liquid Glass on iOS 26+. On older iOS the button is built by hand from the same
  * layers Apple uses: blur, a light wash, a top sheen, a hairline edge and a shadow.
  */
-export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5' }: {
+export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5', children }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
+  /** A custom icon. When given, it replaces the system image. */
+  children?: React.ReactNode;
 }) {
   const r = size / 2;
   const press = useRef(new Animated.Value(0)).current;
@@ -113,9 +115,9 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   };
   const scale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] });
   const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] });
-  const icon = isIOS
+  const icon = children ?? (isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
-    : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>;
+    : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>);
 
   if (glass) {
     const frame: ViewStyle = { width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' };
@@ -127,34 +129,41 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
     );
   }
 
+  // The shadow sits on a fixed frame. The glass layers keep a fixed pixel size
+  // and are never stretched, so the circle stays round while a screen slides.
+  const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size };
   return (
-    <Animated.View style={{ width: size, height: size, borderRadius: r, transform: [{ scale }], opacity, ...styles.circleShadow }}>
-      <Pressable
-        onPress={() => { tap(); onPress(); }}
-        onPressIn={() => setPress(1)}
-        onPressOut={() => setPress(0)}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        hitSlop={6}
-        style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}
-      >
-        <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.06)' }]} />
-        <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-          <Defs>
-            <LinearGradient id="zenCircleSheen" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
-            </LinearGradient>
-          </Defs>
-          <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenCircleSheen)" />
-        </Svg>
-        {/* A thin arc near the top catches the light like Apple's glass edge. */}
-        <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%" viewBox="0 0 48 48">
-          <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={1} fill="none" strokeLinecap="round" />
-        </Svg>
-        {icon}
-      </Pressable>
+    <Animated.View style={[styles.circleShadow, { width: size, height: size, borderRadius: r }]}>
+      <Animated.View style={{ width: size, height: size, borderRadius: r, transform: [{ scale }], opacity }}>
+        <Pressable
+          onPress={() => { tap(); onPress(); }}
+          onPressIn={() => setPress(1)}
+          onPressOut={() => setPress(0)}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          hitSlop={6}
+          style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}
+        >
+          {/* A very light base keeps the blur steady when content moves behind it. */}
+          <View pointerEvents="none" style={[layer, styles.circleBase, { borderRadius: r }]} />
+          <BlurView tint="dark" intensity={50} style={[layer, { borderRadius: r }]} pointerEvents="none" />
+          <View pointerEvents="none" style={[layer, styles.circleWash, { borderRadius: r }]} />
+          <Svg pointerEvents="none" style={layer} width={size} height={size}>
+            <Defs>
+              <LinearGradient id="zenCircleSheen" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
+                <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
+              </LinearGradient>
+            </Defs>
+            <Rect x={0} y={0} width={size} height={size} fill="url(#zenCircleSheen)" />
+          </Svg>
+          {/* A thin arc near the top catches the light like Apple's glass edge. */}
+          <Svg pointerEvents="none" style={layer} width={size} height={size} viewBox="0 0 48 48">
+            <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={1} fill="none" strokeLinecap="round" />
+          </Svg>
+          {icon}
+        </Pressable>
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -188,6 +197,8 @@ const styles = StyleSheet.create({
   circleShadow: { shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
   // Hairline light edge only; there is no solid fill and no grey border.
   circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.22)' },
+  circleBase: { backgroundColor: 'rgba(22,22,24,0.28)' },
+  circleWash: { backgroundColor: 'rgba(255,255,255,0.06)' },
 });
 
 /** "+" button that opens a native menu (mode picker now, uploads later). */
