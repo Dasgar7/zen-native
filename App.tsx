@@ -628,18 +628,6 @@ function ZenApp({ session }: { session: Session }) {
                   style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
                 >
                   {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
-                  {drawerSliding ? null : <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />}
-                  <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.05)' }]} />
-                  <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
-                    <Defs>
-                      <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
-                        <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.16} />
-                        <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.04} />
-                        <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-                      </LinearGradient>
-                    </Defs>
-                    <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenBarSheen)" />
-                  </Svg>
                   {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                   {winterMounted ? (
                     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
