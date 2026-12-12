@@ -1,9 +1,37 @@
 appId: ai.zen.app
 ---
-# Step 5: go back to the chat, open the tall winter bar and type. Take the
-# keyboard shot from inside the flow, then hide the keyboard so the screenshot
-# the workflow takes next (step 4) shows the tall bar with the text in it.
-- tapOn: "Back"
+# Step 5: end on the chat with the tall winter bar and the keyboard up, and
+# take the keyboard shot here. The workflow hides the keyboard and takes the
+# tall-bar shot (step 4) after this flow.
+#
+# This flow can start on an unknown screen, so it clears the way first.
+
+# If the Tools page is still open, leave it. Back lands on the sidebar.
+- runFlow:
+    when:
+      visible: "Search tools"
+    commands:
+      - tapOn: "Back"
+      - extendedWaitUntil:
+          notVisible: "Search tools"
+          timeout: 10000
+      - waitForAnimationToEnd:
+          timeout: 5000
+
+# The sidebar sits under a dim layer, and the menu button is under that layer,
+# so the dim is the control that closes it ("Close chats" in App.tsx). Its
+# middle point is off screen, so tap the dim near the right edge instead.
+# 92% of the width is inside the dim on every screen size (the panel is 82%
+# wide, or 360 pt at most).
+- runFlow:
+    when:
+      visible: "Tools"
+    commands:
+      - tapOn:
+          point: "92%,50%"
+      - waitForAnimationToEnd:
+          timeout: 5000
+
 - extendedWaitUntil:
     visible: "Message Zen"
     timeout: 10000
@@ -16,8 +44,5 @@ appId: ai.zen.app
 - assertVisible: "Winter glow"
 - waitForAnimationToEnd:
     timeout: 5000
+# Keyboard still up here on purpose.
 - takeScreenshot: shot-5-bar-keyboard
-# With text in the bar it stays tall when the keyboard goes away.
-- hideKeyboard
-- waitForAnimationToEnd:
-    timeout: 5000
