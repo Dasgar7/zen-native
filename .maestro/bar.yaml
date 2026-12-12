@@ -4,7 +4,9 @@ appId: ai.zen.app
 # take the keyboard shot here. The workflow hides the keyboard and takes the
 # tall-bar shot (step 4) after this flow.
 #
-# This flow can start on an unknown screen, so it clears the way first.
+# The flow can start on an unknown screen, and "Message Zen" is not the label
+# Maestro sees, so it uses the bar placeholder "Ask Zen" and falls back to a
+# point inside the bar.
 
 # If the Tools page is still open, leave it. Back lands on the sidebar.
 - runFlow:
@@ -32,12 +34,27 @@ appId: ai.zen.app
       - waitForAnimationToEnd:
           timeout: 5000
 
+# Placeholder of the closed bar.
 - extendedWaitUntil:
-    visible: "Message Zen"
+    visible: "Ask Zen"
     timeout: 10000
 - waitForAnimationToEnd:
     timeout: 5000
-- tapOn: "Message Zen"
+
+# Tap the bar by its placeholder. If Maestro cannot see that text, tap the bar
+# by point: 50% of the width, 92% of the height.
+- runFlow:
+    when:
+      visible: "Ask Zen"
+    commands:
+      - tapOn: "Ask Zen"
+- runFlow:
+    when:
+      notVisible: "Ask Zen"
+    commands:
+      - tapOn:
+          point: "50%,92%"
+
 - waitForAnimationToEnd:
     timeout: 5000
 - inputText: "Winter glow"
