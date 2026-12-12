@@ -459,7 +459,7 @@ export function WinterSendOrb({ size = 46, busy, isDisabled, onPress, onStop }: 
               <Stop offset="1" stopColor="#006E46" stopOpacity={0.45} />
             </RadialGradient>
           </Defs>
-          {on ? null : <Circle cx={r} cy={r} r={r - 0.5} fill="#2D465F" fillOpacity={0.35} stroke="#FFFFFF" strokeOpacity={0.18} strokeWidth={1} />}
+          {on ? null : <Circle cx={r} cy={r} r={r - 0.5} fill="none" stroke="#FFFFFF" strokeOpacity={0.22} strokeWidth={1} />}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendFace)" /> : null}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendSheen)" /> : null}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendInner)" /> : null}
