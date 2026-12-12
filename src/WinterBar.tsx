@@ -445,9 +445,9 @@ export function WinterSendOrb({ size = 46, busy, isDisabled, onPress, onStop }: 
         <Svg width={size} height={size}>
           <Defs>
             <LinearGradient id="zenSendFace" x1="0.1" y1="0" x2="0.9" y2="1">
-              <Stop offset="0" stopColor="#86FFBD" />
-              <Stop offset="0.52" stopColor="#00D27A" />
-              <Stop offset="1" stopColor="#10C9D4" />
+              <Stop offset="0" stopColor="#0DB14B" />
+              <Stop offset="0.5" stopColor="#0DB14B" />
+              <Stop offset="1" stopColor="#0DB14B" />
             </LinearGradient>
             <RadialGradient id="zenSendSheen" cx="30%" cy="12%" r="120%">
               <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.75} />
@@ -484,5 +484,5 @@ export function WinterSendOrb({ size = 46, busy, isDisabled, onPress, onStop }: 
 
 const styles = StyleSheet.create({
   // The green halo of the send button when it is live.
-  sendGlow: { shadowColor: '#00E68C', shadowOpacity: 0.65, shadowRadius: 13, shadowOffset: { width: 0, height: 3 }, elevation: 6 },
+  sendGlow: { shadowColor: '#0DB14B', shadowOpacity: 0.65, shadowRadius: 13, shadowOffset: { width: 0, height: 3 }, elevation: 6 },
 });
