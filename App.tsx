@@ -356,3 +356,482 @@ function ZenApp({ session }: { session: Session }) {
     if (openRef.current) setDrawer(false);
     setTimeout(() => inputRef.current?.focus(), 300);
   }, [setDrawer, stopStream, stopSpeaking]);
+
+  const threadActions = useCallback((t: Thread) => {
+    tap();
+    Alert.alert(t.title || 'Chat', undefined, [
+      { text: t.is_pinned ? 'Unpin' : 'Pin', onPress: async () => { await supabase.from('threads').update({ is_pinned: !t.is_pinned }).eq('id', t.id); loadThreads(); } },
+      { text: 'Delete', style: 'destructive', onPress: () => Alert.alert('Delete chat?', `“${t.title}” will be deleted everywhere you use Zen.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: async () => {
+          const { error } = await supabase.from('threads').delete().eq('id', t.id);
+          if (error) { Alert.alert('Couldn’t delete chat', error.message); return; }
+          if (t.id === currentId) newChat();
+          loadThreads();
+        } },
+      ]) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [currentId, loadThreads, newChat]);
+
+  const send = useCallback(async (override?: string, retry = false) => {
+    const text = (override ?? draft).trim();
+    if (!text || busy) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    stopSpeaking();
+    setDraft('');
+    const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
+    const assistantId = newId();
+    // A retry keeps the user turn that is already on screen, and drops the
+    // failed answer, so the list never shows the same question twice.
+    const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
+    const history = retry ? cleaned : [...cleaned, userMsg];
+    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
+    setBusy(true); setStatus(mode === 'thinking' ? 'Thinking' : 'Working');
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+
+    const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => m.id === assistantId ? fn(m) : m));
+    let pending = '';
+    const flush = () => { if (pending) { const chunk = pending; pending = ''; patch(m => ({ ...m, text: m.text + chunk })); } };
+    const timer = setInterval(flush, 60);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let threadId = currentId;
+    try {
+      if (!threadId) {
+        const { data, error } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
+        if (error || !data) throw new Error(error?.message || 'Couldn’t start a new chat.');
+        threadId = data.id as string;
+        setCurrentId(threadId);
+      }
+      const token = session.token;
+      if (!token) throw new Error('Please sign in again.');
+      await streamChat({
+        token, threadId: threadId!, mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        onText: d => { pending += d; setStatus(''); },
+        onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
+        onStep: step => {
+          setStatus(step.kind === 'search' ? `Searching “${step.query || 'the web'}”` : `Reading ${domainOf(step.url || '')}`);
+          patch(m => ({ ...m, steps: [...m.steps.filter(x => x.id !== step.id), step] }));
+        },
+        onUpgrade: () => patch(m => ({ ...m, upgrade: true })),
+      });
+      flush();
+    } catch (err: any) {
+      flush();
+      if (!controller.signal.aborted && err?.name !== 'AbortError') {
+        patch(m => ({ ...m, error: true, text: m.text || (err instanceof Error ? err.message : 'Something went wrong. Please try again.') }));
+      }
+    } finally {
+      clearInterval(timer);
+      flush();
+      setMessages(list => list.filter(m => !(m.id === assistantId && !m.text.trim())));
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(false); setStatus('');
+      loadThreads();
+      setTimeout(loadThreads, 2500);
+    }
+  }, [draft, busy, messages, mode, currentId, session.user.id, loadThreads, stopSpeaking]);
+
+  const speak = useCallback((m: ChatMessage) => {
+    tap();
+    if (speakingId === m.id) { stopSpeaking(); return; }
+    Speech.stop().catch(() => undefined);
+    const clean = m.text.replace(/```[\s\S]*?```/g, ' code block ').replace(/[#*`>_]/g, '');
+    setSpeakingId(m.id);
+    Speech.speak(clean, { rate: 1.0, onDone: () => setSpeakingId(null), onStopped: () => setSpeakingId(null), onError: () => setSpeakingId(null) });
+  }, [speakingId, stopSpeaking]);
+
+  /** Send the last question again after a failure. */
+  const retryLast = useCallback(() => {
+    const last = [...messages].reverse().find(m => m.role === 'user');
+    if (!last || busy) return;
+    send(last.text, true);
+  }, [messages, busy, send]);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    setAtBottom(contentSize.height - contentOffset.y - layoutMeasurement.height < 120);
+  };
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return threads.filter(t => !q || (t.title || '').toLowerCase().includes(q));
+  }, [threads, search]);
+  const current = threads.find(t => t.id === currentId);
+
+  // The backdrop fades on the same value as the slide, so they move together.
+  const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
+  const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+
+  const renderMessage = ({ item }: { item: ChatMessage }) => {
+    if (item.role === 'user') {
+      return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
+    }
+    const streaming = busy && item.id === lastAssistant?.id;
+    if (!item.text && streaming) {
+      return <View style={styles.thinkingRow}><ActivityIndicator size="small" color={ACCENT} /><Text style={styles.thinkingText}>{status || 'Thinking'}</Text></View>;
+    }
+    // One plain line, and a tap sends the last question again.
+    if (item.error) {
+      return (
+        <Pressable style={styles.retryRow} onPress={retryLast} accessibilityRole="button" accessibilityLabel="Try again">
+          <Text style={styles.retryText}>Zen could not answer. Tap to try again.</Text>
+        </Pressable>
+      );
+    }
+    return (
+      <View style={styles.assistantBlock}>
+        <Markdown text={item.text} color="#F4F4F5" />
+        {item.upgrade ? (
+          <Pressable style={styles.upgradeBtn} onPress={() => Linking.openURL(`${API_BASE}/settings`).catch(() => undefined)}>
+            <Text style={styles.upgradeText}>Upgrade</Text>
+          </Pressable>
+        ) : null}
+        {!streaming && !item.error ? (
+          <View style={styles.actions}>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { Clipboard.setStringAsync(item.text).catch(() => undefined); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined); }} accessibilityLabel="Copy">
+              <Icon name="doc.on.doc" glyph="⧉" size={17} color="#A1A1AA" />
+            </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => speak(item)} accessibilityLabel={speakingId === item.id ? 'Stop reading' : 'Read aloud'}>
+              <Icon name={speakingId === item.id ? 'stop.circle' : 'speaker.wave.2'} glyph={speakingId === item.id ? '■' : '🔈'} size={17} color={speakingId === item.id ? ACCENT : '#A1A1AA'} />
+            </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { tap(); Share.share({ message: item.text }).catch(() => undefined); }} accessibilityLabel="Share">
+              <Icon name="square.and.arrow.up" glyph="⇪" size={17} color="#A1A1AA" />
+            </Pressable>
+            {item.sources.length ? (
+              <Pressable style={styles.sourcesPill} onPress={() => { tap(); setSourcesFor(item.sources); }} accessibilityLabel="Sources">
+                <View style={{ flexDirection: 'row' }}>
+                  {item.sources.slice(0, 3).map((s, i) => <Image key={s.url} source={{ uri: faviconOf(s.url) }} style={[styles.favStack, { marginLeft: i ? -6 : 0 }]} />)}
+                </View>
+                <Text style={styles.sourcesText}>Sources</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <View style={[styles.root, { backgroundColor: c.bg }]} {...pan.panHandlers}>
+      {/* Sidebar */}
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerActive ? 'auto' : 'none'}>
+        <View style={styles.drawerHeader}>
+          {searching ? (
+            <View style={styles.searchField}>
+              <Icon name="magnifyingglass" glyph="⌕" size={17} color="#A1A1AA" />
+              <TextInput autoFocus value={search} onChangeText={setSearch} placeholder="Search chats" placeholderTextColor="#71717A" style={styles.searchInput} keyboardAppearance="dark" returnKeyType="search" />
+              <Pressable onPress={() => { setSearching(false); setSearch(''); }} hitSlop={10} accessibilityLabel="Close search"><Icon name="xmark.circle.fill" glyph="✕" size={18} color="#71717A" /></Pressable>
+            </View>
+          ) : (
+            <>
+              <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={[styles.drawerTitle, { color: c.text }]}>Zen</Text></View>
+              <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} onPress={() => setSearching(true)} />
+            </>
+          )}
+        </View>
+        <Pressable onPress={newChat} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]}>
+          <Icon name="square.and.pencil" glyph="✎" size={19} color={c.text} />
+          <Text style={[styles.drawerNewText, { color: c.text }]}>New chat</Text>
+        </Pressable>
+        <Pressable onPress={() => { tap(); openPage('tools'); }} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]} accessibilityLabel="Tools">
+          <Icon name="square.grid.2x2" glyph="▦" size={18} color={c.text} />
+          <Text style={[styles.drawerNewText, { color: c.text }]}>Tools</Text>
+        </Pressable>
+        <Text style={[styles.drawerSection, { color: c.sub }]}>Chats</Text>
+        <FlatList
+          data={filtered}
+          keyExtractor={t => t.id}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={styles.drawerList}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={<Text style={styles.drawerEmpty}>{search ? 'No chats match your search.' : 'Your chats will appear here.'}</Text>}
+          renderItem={({ item }) => (
+            <Pressable onPress={() => openThread(item.id)} onLongPress={() => threadActions(item)} delayLongPress={350} style={({ pressed }) => [styles.chatRow, item.id === currentId && styles.chatRowActive, pressed && styles.chatRowPressed]}>
+              {item.is_pinned ? <Icon name="pin.fill" glyph="📌" size={14} color="#A1A1AA" /> : null}
+              <Text style={[styles.chatRowText, { color: c.text }]} numberOfLines={1}>{item.title || 'New chat'}</Text>
+            </Pressable>
+          )}
+        />
+        <Pressable onPress={() => { tap(); openPage('settings'); }} style={({ pressed }) => [styles.profileRow, pressed && styles.chatRowPressed]} accessibilityLabel="Settings">
+          {avatarUrl ? <Image source={{ uri: avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, styles.avatarFallback]}><Text style={styles.avatarLetter}>{avatarLetter}</Text></View>}
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.profileName, { color: c.text }]} numberOfLines={1}>{fullName}</Text>
+            <Text style={[styles.profileEmail, { color: c.sub }]} numberOfLines={1}>{session.user.phone || session.user.email || 'Signed in'}</Text>
+          </View>
+          <Icon name="gearshape" glyph="⚙" size={17} color={c.sub} />
+        </Pressable>
+      </Animated.View>
+
+      {/* Main. The shadow sits on a still view: iOS would redraw it every frame
+          on the view that slides. */}
+      <View style={styles.mainShadow} pointerEvents="box-none">
+      <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
+        <SafeAreaView style={styles.safe}>
+          <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
+            {/* Same glass as the sidebar search button, so all three match. */}
+            <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
+              <MenuGlyph size={22} />
+            </GlassCircleButton>
+            <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+            <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
+              <ComposeGlyph size={22} />
+            </GlassCircleButton>
+          </View>
+
+          <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
+            <KeyboardAvoidingView
+              style={{ flex: 1 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+              keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+            >
+              {messages.length === 0 ? (
+                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                  {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
+                    <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
+                    <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
+                    <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
+                  </>}
+                </ScrollView>
+              ) : (
+                <View style={{ flex: 1 }}>
+                  <FlatList
+                    ref={listRef}
+                    data={messages}
+                    keyExtractor={m => m.id}
+                    renderItem={renderMessage}
+                    contentContainerStyle={styles.messageList}
+                    keyboardDismissMode="interactive"
+                    keyboardShouldPersistTaps="handled"
+                    onScroll={onScroll}
+                    scrollEventThrottle={32}
+                    onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
+                  />
+                  {!atBottom ? (
+                    <View style={styles.scrollDownWrap} pointerEvents="box-none">
+                      <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
+                    </View>
+                  ) : null}
+                </View>
+              )}
+
+              {/* Message bar, pinned to the bottom */}
+              <View style={styles.composerWrap}>
+                {winterMounted ? (
+                  <AuroraGlow width={barWidth} height={grownBar} radius={30} focused={focused} spin={winterSpin} reduce={reduceMotion} />
+                ) : null}
+                <View style={styles.barShadow}>
+                <Animated.View
+                  onLayout={e => {
+                    const next = Math.round(e.nativeEvent.layout.width);
+                    if (next > 0 && next !== barWidth) setBarWidth(next);
+                  }}
+                  style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
+                >
+                  {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
+                  {drawerSliding ? null : <BlurView tint="dark" intensity={50} style={StyleSheet.absoluteFill} pointerEvents="none" />}
+                  <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(255,255,255,0.05)' }]} />
+                  <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width="100%" height="100%">
+                    <Defs>
+                      <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
+                        <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.16} />
+                        <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.04} />
+                        <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+                      </LinearGradient>
+                    </Defs>
+                    <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenBarSheen)" />
+                  </Svg>
+                  {/* The tall state only: aurora rim, ice facets, frost, snow. */}
+                  {winterMounted ? (
+                    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
+                      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.86)' }]} />
+                      <WinterSurface
+                        width={barWidth}
+                        height={grownBar}
+                        radius={30}
+                        spin={winterSpin}
+                        reduce={reduceMotion}
+                        base="rgba(8,14,22,0.86)"
+                      />
+                    </Animated.View>
+                  ) : null}
+                  <View style={styles.barRow}>
+                    <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
+                      <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
+                        <PlusGlyph size={22} />
+                      </GlassCircle>
+                    </Animated.View>
+                    <TextInput
+                      ref={inputRef}
+                      value={draft}
+                      onChangeText={setDraft}
+                      onFocus={() => { setFocused(true); grow(1); }}
+                      onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
+                      placeholder="Ask Zen"
+                      placeholderTextColor={tall ? 'rgba(190,215,240,0.5)' : c.sub}
+                      selectionColor="#29D9FF"
+                      multiline
+                      maxLength={20000}
+                      style={[styles.input, {
+                        color: tall ? '#EEF6FF' : c.text,
+                        fontSize: tall ? 19 : 17,
+                        lineHeight: tall ? 26 : 22,
+                        maxHeight: tall ? 160 : 120,
+                      }]}
+                      keyboardAppearance="dark"
+                      accessibilityLabel="Message Zen"
+                      testID="message-input"
+                    />
+                    <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
+                      <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                        <MicGlyph size={22} />
+                      </GlassCircle>
+                      <WinterSendOrb size={44} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                    </Animated.View>
+                  </View>
+                  <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
+                    <GlassOrb size={46} label="Options" spin={winterSpin} onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
+                      <PlusGlyph size={22} />
+                    </GlassOrb>
+                    <View style={{ flex: 1 }} />
+                    <GlassOrb size={46} label="Voice input" spin={winterSpin} onPress={() => inputRef.current?.focus()}>
+                      <MicGlyph size={22} />
+                    </GlassOrb>
+                    <WinterSendOrb size={46} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                  </Animated.View>
+                </Animated.View>
+                </View>
+              </View>
+            </KeyboardAvoidingView>
+          </Animated.View>
+        </SafeAreaView>
+        <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
+        </Animated.View>
+      </Animated.View>
+      </View>
+
+      {/* Sources sheet */}
+      <Modal visible={!!sourcesFor} animationType="slide" presentationStyle="pageSheet" transparent={Platform.OS !== 'ios'} onRequestClose={() => setSourcesFor(null)}>
+        <View style={styles.sheet}>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>Sources</Text>
+            <Pressable onPress={() => setSourcesFor(null)} hitSlop={10} accessibilityLabel="Close"><Icon name="xmark.circle.fill" glyph="✕" size={26} color="#5A5A60" /></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+            {(sourcesFor || []).map(s => (
+              <Pressable key={s.url} onPress={() => Linking.openURL(s.url).catch(() => undefined)} style={({ pressed }) => [styles.sourceRow, pressed && { opacity: 0.7 }]}>
+                <Image source={{ uri: faviconOf(s.url) }} style={styles.sourceFav} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sourceDomain} numberOfLines={1}>{domainOf(s.url)}</Text>
+                  <Text style={styles.sourceTitle} numberOfLines={2}>{s.title || s.url}</Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Settings and Tools slide in from the right */}
+      {pageVisible ? (
+        <Animated.View style={[styles.page, { backgroundColor: c.bg, transform: [{ translateX: pageX }] }]}>
+          {page === 'settings' ? (
+            <SettingsScreen
+              onClose={closePage}
+              onSignOut={() => { stopStream(); endSession().catch(() => undefined); }}
+              onChangePhone={() => setPhoneFlow(true)}
+            />
+          ) : (
+            <ToolsScreen onClose={closePage} />
+          )}
+        </Animated.View>
+      ) : null}
+
+      {phoneFlow ? (
+        <View style={styles.page}>
+          <PhoneAuth onCancel={() => setPhoneFlow(false)} />
+        </View>
+      ) : null}
+
+      {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  boot: { flex: 1, backgroundColor: '#000000' },
+  root: { flex: 1, backgroundColor: '#0B0B0B' },
+  main: { flex: 1, backgroundColor: '#0B0B0B' },
+  mainShadow: { flex: 1, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
+  safe: { flex: 1 },
+  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
+  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
+
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
+  glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
+  headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
+
+  welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
+  heroLogo: { width: 54, height: 54, marginBottom: 18 },
+  heroTitle: { color: '#F4F4F5', fontSize: 30, fontWeight: '600', textAlign: 'center', letterSpacing: -0.4 },
+  heroSub: { color: '#8E8E93', fontSize: 17, marginTop: 8, textAlign: 'center' },
+
+  messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
+  userRow: { alignItems: 'flex-end', marginVertical: 10 },
+  userBubble: { maxWidth: '82%', backgroundColor: '#262629', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
+  userText: { color: '#F4F4F5', fontSize: 17, lineHeight: 24 },
+  assistantBlock: { marginTop: 6, marginBottom: 14 },
+  retryRow: { alignSelf: 'flex-start', marginTop: 6, marginBottom: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(255,69,58,0.12)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,69,58,0.4)' },
+  retryText: { color: '#FF8A8A', fontSize: 15 },
+  thinkingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14 },
+  thinkingText: { color: '#A1A1AA', fontSize: 15 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  action: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17 },
+  sourcesPill: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 6, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: '#1C1C1F' },
+  favStack: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#1C1C1F' },
+  sourcesText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },
+  upgradeBtn: { alignSelf: 'flex-start', backgroundColor: ACCENT, borderRadius: 18, paddingHorizontal: 18, height: 36, justifyContent: 'center', marginBottom: 10 },
+  upgradeText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
+  scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
+
+  composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
+  barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
+  bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
+  barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
+  barSecond: { overflow: 'hidden', gap: 4 },
+  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 0, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
+
+  drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
+  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 },
+  drawerBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  drawerLogo: { width: 30, height: 30 },
+  drawerTitle: { color: '#F4F4F5', fontSize: 22, fontWeight: '700' },
+  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, borderRadius: 22, backgroundColor: '#1C1C1F', paddingHorizontal: 14 },
+  searchInput: { flex: 1, color: '#F4F4F5', fontSize: 16 },
+  drawerNew: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 12, borderRadius: 14 },
+  drawerNewText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
+  drawerSection: { color: '#71717A', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 4, paddingHorizontal: 12 },
+  drawerList: { paddingBottom: 20 },
+  drawerEmpty: { color: '#71717A', fontSize: 15, paddingHorizontal: 12, paddingTop: 10 },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 12, borderRadius: 14 },
+  chatRowActive: { backgroundColor: '#1C1C1F' },
+  chatRowPressed: { backgroundColor: '#232326' },
+  chatRowText: { flex: 1, color: '#E4E4E7', fontSize: 16 },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#26262A' },
+  avatar: { width: 36, height: 36, borderRadius: 18 },
+  avatarFallback: { backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  avatarLetter: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
+  profileName: { color: '#F4F4F5', fontSize: 15, fontWeight: '600' },
+  profileEmail: { color: '#8E8E93', fontSize: 13 },
+
+  sheet: { flex: 1, backgroundColor: '#141416', paddingHorizontal: 18, paddingTop: 18, marginTop: Platform.OS === 'ios' ? 0 : 80, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sheetTitle: { color: '#F4F4F5', fontSize: 20, fontWeight: '700' },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#26262A' },
+  sourceFav: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#FFFFFF' },
+  sourceDomain: { color: '#8E8E93', fontSize: 13 },
+  sourceTitle: { color: '#F4F4F5', fontSize: 15, marginTop: 2 },
+});
