@@ -362,6 +362,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   app.patch('/auth/me', { bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
     const claims = await bearer(request);
     const user = await restoreUser(claims);
+    request.log.info({ event: 'chat_user', id: user.id, providers: user.providers });
     const body = objectBody(request);
     const patch: Partial<UserRecord> = {};
     if (typeof body.name === 'string') {
@@ -400,10 +401,17 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     // error handler and send a flat message.
     const header = request.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-    if (!token) return reply.status(401).send({ error: 'Sign in first.' });
+    if (!token) {
+      request.log.warn({ event: 'chat_no_token' });
+      return reply.status(401).send({ error: 'Sign in first.' });
+    }
     const claims = await verifySession(env, token);
-    if (!claims) return reply.status(401).send({ error: 'Your session expired. Sign in again.' });
+    if (!claims) {
+      request.log.warn({ event: 'chat_bad_session', tokenLength: token.length, tokenHead: token.slice(0, 12) });
+      return reply.status(401).send({ error: 'Your session expired. Sign in again.' });
+    }
     const user = await restoreUser(claims);
+    request.log.info({ event: 'chat_user', id: user.id, providers: user.providers });
     if (!env.geminiApiKey) return reply.status(503).send({ error: 'Chat is not configured yet.' });
 
     const body = request.body;
