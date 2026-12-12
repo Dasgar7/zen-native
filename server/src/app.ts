@@ -251,6 +251,25 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     return claims;
   };
 
+  /**
+   * The free server keeps accounts in a file that a restart wipes, so a valid
+   * session could outlive its account. Rebuild the account from the token.
+   */
+  const restoreUser = async (claims: NonNullable<Awaited<ReturnType<typeof verifySession>>>) => {
+    const existing = await store.get(claims.sub);
+    if (existing) return existing;
+    const meta = ((claims as unknown as { user_metadata?: { full_name?: string; avatar_url?: string } }).user_metadata) || {};
+    const providers = (claims.providers && claims.providers.length ? claims.providers : ['phone']) as Array<'phone' | 'google'>;
+    return store.create({
+      id: claims.sub,
+      providers,
+      ...(claims.phone ? { phone: claims.phone } : {}),
+      ...(claims.email ? { email: claims.email } : {}),
+      ...(meta.full_name ? { name: meta.full_name } : {}),
+      ...(meta.avatar_url ? { avatarUrl: meta.avatar_url } : {}),
+    });
+  };
+
   /** Test and local helper: feed one bot update through the real handler. */
   app.post('/bot/update', async (request, reply) => {
     if (!botHandler) throw new ApiError(503, 'bot_disabled', 'The bot is not running.');
@@ -333,8 +352,8 @@ export function buildApp(options: BuildOptions): FastifyInstance {
 
   app.get('/auth/me', async (request, reply) => {
     const claims = await bearer(request);
-    const user = await store.get(claims.sub);
-    if (!user) throw new ApiError(401, 'unknown_user', 'This account no longer exists.');
+    const healed = await restoreUser(claims);
+    const user = healed;
     const provider = claims.providers?.includes('google') ? 'google' : 'phone';
     return reply.send({ user: publicUser(user, provider) });
   });
@@ -342,8 +361,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   // Save a new name, a new photo, or both. A missing field keeps the old value.
   app.patch('/auth/me', { bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
     const claims = await bearer(request);
-    const user = await store.get(claims.sub);
-    if (!user) throw new ApiError(401, 'unknown_user', 'This account no longer exists.');
+    const user = await restoreUser(claims);
     const body = objectBody(request);
     const patch: Partial<UserRecord> = {};
     if (typeof body.name === 'string') {
@@ -385,8 +403,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!token) return reply.status(401).send({ error: 'Sign in first.' });
     const claims = await verifySession(env, token);
     if (!claims) return reply.status(401).send({ error: 'Your session expired. Sign in again.' });
-    const user = await store.get(claims.sub);
-    if (!user) return reply.status(401).send({ error: 'This account no longer exists.' });
+    const user = await restoreUser(claims);
     if (!env.geminiApiKey) return reply.status(503).send({ error: 'Chat is not configured yet.' });
 
     const body = request.body;
