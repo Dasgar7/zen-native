@@ -399,15 +399,14 @@ function ZenApp({ session }: { session: Session }) {
     let threadId = currentId;
     try {
       if (!threadId) {
-        const { data, error } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
-        if (error || !data) throw new Error(error?.message || 'Couldn’t start a new chat.');
-        threadId = data.id as string;
-        setCurrentId(threadId);
+        // The chat still answers when the chat list cannot save the thread.
+        const { data } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
+        if (data?.id) { threadId = data.id as string; setCurrentId(threadId); }
       }
       const token = session.token;
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
-        token, threadId: threadId!, mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
         onText: d => { pending += d; setStatus(''); },
         onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
         onStep: step => {
@@ -476,7 +475,7 @@ function ZenApp({ session }: { session: Session }) {
     if (item.error) {
       return (
         <Pressable style={styles.retryRow} onPress={retryLast} accessibilityRole="button" accessibilityLabel="Try again">
-          <Text style={styles.retryText}>Zen could not answer. Tap to try again.</Text>
+          <Text style={styles.retryText}>{item.text ? `${item.text} Tap to try again.` : 'Zen could not answer. Tap to try again.'}</Text>
         </Pressable>
       );
     }
