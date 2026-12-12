@@ -249,7 +249,6 @@ function SnowLayer({ width, height, reduce }: { width: number; height: number; r
           />
         );
       })}
-      <Stars width={width} height={height} reduce={reduce} />
     </View>
   );
 }
@@ -301,7 +300,7 @@ export function WinterSurface({ width, height, radius, spin, reduce, base }: {
 }) {
   const size = Math.ceil(Math.hypot(width, height)) + 16;
   const frost = useMemo(() => {
-    const s = Math.min(width, height * 2.2) * 0.34;
+    const s = Math.min(width, height * 2.2) * 0.2;
     return `${clusterPath(0, 0, Math.PI / 4, 7, s)}${clusterPath(width, height, Math.PI * 1.25, 19, s * 0.85)}`;
   }, [width, height]);
 
@@ -344,8 +343,8 @@ export function WinterSurface({ width, height, radius, spin, reduce, base }: {
 
       {/* Frost crystals in two corners. */}
       <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
-        <Path d={frost} stroke="#96D7FF" strokeOpacity={0.28} strokeWidth={3.2} fill="none" strokeLinecap="round" />
-        <Path d={frost} stroke="#E1F3FF" strokeOpacity={0.5} strokeWidth={1.4} fill="none" strokeLinecap="round" />
+        <Path d={frost} stroke="#96D7FF" strokeOpacity={0.13} strokeWidth={3.2} fill="none" strokeLinecap="round" />
+        <Path d={frost} stroke="#E1F3FF" strokeOpacity={0.22} strokeWidth={1.4} fill="none" strokeLinecap="round" />
       </Svg>
 
       <SnowLayer width={width} height={height} reduce={reduce} />
