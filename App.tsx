@@ -13,7 +13,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { BlurView } from 'expo-blur';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassCircleButton, type ChatMode } from './NativeControls';
-import { AuroraGlow, GlassOrb, WinterSendOrb, WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
+import { GlassOrb, WinterSendOrb, WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
 import { supabase, type Thread } from './src/supabase';
 import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
@@ -619,9 +619,6 @@ function ZenApp({ session }: { session: Session }) {
 
               {/* Message bar, pinned to the bottom */}
               <View style={styles.composerWrap}>
-                {winterMounted ? (
-                  <AuroraGlow width={barWidth} height={grownBar} radius={30} focused={focused} spin={winterSpin} reduce={reduceMotion} />
-                ) : null}
                 <View style={styles.barShadow}>
                 <Animated.View
                   onLayout={e => {
