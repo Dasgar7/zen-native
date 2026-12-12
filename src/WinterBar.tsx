@@ -459,6 +459,7 @@ export function WinterSendOrb({ size = 46, busy, isDisabled, onPress, onStop }: 
               <Stop offset="1" stopColor="#006E46" stopOpacity={0.45} />
             </RadialGradient>
           </Defs>
+          {on ? null : <Circle cx={r} cy={r} r={r - 0.5} fill="#2D465F" fillOpacity={0.35} stroke="#FFFFFF" strokeOpacity={0.18} strokeWidth={1} />}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendFace)" /> : null}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendSheen)" /> : null}
           {on ? <Circle cx={r} cy={r} r={r - 0.5} fill="url(#zenSendInner)" /> : null}
@@ -470,7 +471,7 @@ export function WinterSendOrb({ size = 46, busy, isDisabled, onPress, onStop }: 
               ? <Rect x={7} y={7} width={10} height={10} rx={2} fill={on ? '#032312' : 'rgba(230,244,255,0.5)'} />
               : <Path
                 d="M12 19V5M6 11l6-6 6 6"
-                stroke={on ? '#032312' : 'rgba(230,244,255,0.35)'}
+                stroke={on ? '#032312' : 'rgba(230,244,255,0.85)'}
                 strokeWidth={2.4}
                 strokeLinecap="round"
                 strokeLinejoin="round"
