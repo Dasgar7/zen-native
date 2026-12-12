@@ -54,7 +54,7 @@ workflows:
       - name: Make gradlew executable
         script: chmod +x android/gradlew
       - name: Build debug APK
-        script: cd android && ./gradlew assembleDebug --no-daemon
+        script: cd android && ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
       - name: Rename the APK
         script: cp android/app/build/outputs/apk/debug/app-debug.apk Zen-android.apk
     artifacts:
