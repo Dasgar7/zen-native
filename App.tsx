@@ -667,7 +667,7 @@ function ZenApp({ session }: { session: Session }) {
                       onFocus={() => { setFocused(true); grow(1); }}
                       onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
                       placeholder="Ask Zen"
-                      placeholderTextColor={tall ? 'rgba(190,215,240,0.5)' : c.sub}
+                      placeholderTextColor={tall ? 'rgba(233,244,255,0.82)' : c.sub}
                       selectionColor="#29D9FF"
                       multiline
                       maxLength={20000}
