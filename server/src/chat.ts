@@ -141,12 +141,23 @@ async function streamSmith(options: {
     if (!text) continue;
     messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
   }
-  const res = await options.doFetch(`${options.base}/v1/chat/completions`, {
+  // The free server sleeps when it is idle. A 502 or 503 is it waking up, so wait and ask again.
+  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
+  let res = await options.doFetch(`${options.base}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 512 }),
+    body,
     signal: options.signal,
   });
+  for (let attempt = 0; attempt < 5 && (res.status === 502 || res.status === 503); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 8000));
+    res = await options.doFetch(`${options.base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      signal: options.signal,
+    });
+  }
   if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => '');
     throw new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
