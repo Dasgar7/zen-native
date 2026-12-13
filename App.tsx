@@ -25,10 +25,16 @@ import { ToolsScreen } from './src/Tools';
 import { Onboarding } from './src/Onboarding';
 import { PhoneAuth } from './src/PhoneAuth';
 import { ThemeProvider, useTheme } from './src/theme';
+import { ImageCard, ImagePendingCard } from './src/ImageCard';
+import { ImageEditor } from './src/editor/ImageEditor';
+import { ImageApiError, generateImage, type ZenImage } from './src/imageapi';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from './src/api';
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
+
+/** The message bar has three modes: a quick answer, a slower answer, a picture. */
+type AskMode = ChatMode | 'image';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
@@ -40,7 +46,6 @@ function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; gly
 
 // ---- Line icons (menu, new chat, plus, mic, wave) ----
 const stroke = (color: string) => ({ stroke: color, strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
-
 // Two lines, the top one longer, like the ChatGPT menu icon.
 function MenuGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
   return (
@@ -50,7 +55,6 @@ function MenuGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: st
     </Svg>
   );
 }
-
 function ComposeGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -68,7 +72,6 @@ function PlusGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: st
     </Svg>
   );
 }
-
 function MicGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -120,7 +123,6 @@ function Root() {
   const { scheme } = useTheme();
   const barStyle = scheme === 'dark' ? 'light-content' : 'dark-content';
   const ready = status !== 'loading';
-
   // Keep the splash up until the session check is done and the first screen
   // is on screen. Then it fades out over 250 ms.
   useEffect(() => {
@@ -128,7 +130,6 @@ function Root() {
     const timer = setTimeout(() => { SplashScreen.hideAsync().catch(() => undefined); }, 0);
     return () => clearTimeout(timer);
   }, [ready]);
-
   // The black view sits under the splash, so there is no white frame.
   if (!ready) return <View style={styles.boot}><StatusBar barStyle="light-content" /></View>;
   return <>
@@ -194,7 +195,7 @@ function ZenApp({ session }: { session: Session }) {
     const t = setTimeout(() => inputRef.current?.focus(), 450);
     return () => clearTimeout(t);
   }, []);
-  const [mode, setMode] = useState<ChatMode>('fast');
+  const [mode, setMode] = useState<AskMode>('fast');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
@@ -202,6 +203,8 @@ function ZenApp({ session }: { session: Session }) {
   const [atBottom, setAtBottom] = useState(true);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [sourcesFor, setSourcesFor] = useState<Source[] | null>(null);
+  /** The picture that the editor is open on. */
+  const [editing, setEditing] = useState<ZenImage | null>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -374,12 +377,54 @@ function ZenApp({ session }: { session: Session }) {
     ]);
   }, [currentId, loadThreads, newChat]);
 
+  /** Ask the image route for a picture and show it as a card in the chat. */
+  const sendImage = useCallback(async (prompt: string) => {
+    const userMsg: ChatMessage = { id: newId(), role: 'user', text: prompt, sources: [], steps: [] };
+    const cardId = newId();
+    setMessages(list => [...list.filter(m => !(m.role === 'assistant' && m.error)), userMsg,
+      { id: cardId, role: 'assistant', text: '', sources: [], steps: [], pendingImage: prompt }]);
+    setBusy(true);
+    setStatus('Painting');
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    try {
+      const token = session.token;
+      if (!token) throw new Error('Please sign in again.');
+      let made: ZenImage | null = null;
+      for (let attempt = 0; attempt < 4 && !made; attempt++) {
+        try {
+          made = await generateImage(token, prompt);
+        } catch (err) {
+          const wait = err instanceof ImageApiError && err.code === 'image_busy'
+            ? Math.max(5, Math.min(60, err.retryAfterSeconds ?? 50))
+            : 0;
+          if (!wait) throw err;
+          setStatus(`The free slot is busy. Waiting ${wait}s`);
+          await new Promise(resolve => setTimeout(resolve, wait * 1000));
+        }
+      }
+      if (!made) throw new Error('Zen could not make a picture now. Try again in a minute.');
+      const picture = made;
+      setMessages(list => list.map(m => (m.id === cardId ? { ...m, pendingImage: undefined, image: picture } : m)));
+      setStatus('');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Zen could not make a picture.';
+      setMessages(list => list.map(m => (m.id === cardId ? { ...m, pendingImage: undefined, error: true, text: message } : m)));
+    } finally {
+      setBusy(false);
+      setStatus('');
+    }
+  }, [session.token]);
+
   const send = useCallback(async (override?: string, retry = false) => {
     const text = (override ?? draft).trim();
     if (!text || busy) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     stopSpeaking();
     setDraft('');
+    if (mode === 'image') {
+      await sendImage(text);
+      return;
+    }
     const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
     const assistantId = newId();
     // A retry keeps the user turn that is already on screen, and drops the
@@ -430,7 +475,7 @@ function ZenApp({ session }: { session: Session }) {
       loadThreads();
       setTimeout(loadThreads, 2500);
     }
-  }, [draft, busy, messages, mode, currentId, session.user.id, loadThreads, stopSpeaking]);
+  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage]);
 
   const speak = useCallback((m: ChatMessage) => {
     tap();
@@ -463,7 +508,30 @@ function ZenApp({ session }: { session: Session }) {
   const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
 
+  /** The plus orb: quick answer, slower answer, picture. */
+  const cycleMode = useCallback(() => {
+    setMode(m => (m === 'fast' ? 'thinking' : m === 'thinking' ? 'image' : 'fast'));
+  }, []);
+
+  const openEditor = useCallback((picture: ZenImage) => {
+    setEditing(picture);
+  }, []);
+
   const renderMessage = ({ item }: { item: ChatMessage }) => {
+    if (item.image) {
+      return <ImageCard image={item.image} token={session.token} onOpen={openEditor} />;
+    }
+    if (item.pendingImage) {
+      return <ImagePendingCard prompt={item.pendingImage} note={status || undefined} />;
+    }
+    if (item.sentImageUri) {
+      return (
+        <View style={styles.sentWrap}>
+          <Image source={{ uri: item.sentImageUri }} style={styles.sentImage} resizeMode="cover" />
+          <Text style={styles.sentNote}>Sent from the editor</Text>
+        </View>
+      );
+    }
     if (item.role === 'user') {
       return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
     }
@@ -567,138 +635,143 @@ function ZenApp({ session }: { session: Session }) {
       {/* Main. The shadow sits on a still view: iOS would redraw it every frame
           on the view that slides. */}
       <View style={styles.mainShadow} pointerEvents="box-none">
-      <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
-        <SafeAreaView style={styles.safe}>
-          <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
-            {/* Same glass as the sidebar search button, so all three match. */}
-            <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
-              <MenuGlyph size={22} />
-            </GlassCircleButton>
-            <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-            <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
-              <ComposeGlyph size={22} />
-            </GlassCircleButton>
-          </View>
+        <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
+          <SafeAreaView style={styles.safe}>
+            <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
+              {/* Same glass as the sidebar search button, so all three match. */}
+              <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
+                <MenuGlyph size={22} />
+              </GlassCircleButton>
+              <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+              <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
+                <ComposeGlyph size={22} />
+              </GlassCircleButton>
+            </View>
+            <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
+              <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+              >
+                {messages.length === 0 ? (
+                  <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+                    {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
+                      <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
+                      <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
+                      <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
+                    </>}
+                  </ScrollView>
+                ) : (
+                  <View style={{ flex: 1 }}>
+                    <FlatList
+                      ref={listRef}
+                      data={messages}
+                      keyExtractor={m => m.id}
+                      renderItem={renderMessage}
+                      contentContainerStyle={styles.messageList}
+                      keyboardDismissMode="interactive"
+                      keyboardShouldPersistTaps="handled"
+                      onScroll={onScroll}
+                      scrollEventThrottle={32}
+                      onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
+                    />
+                    {!atBottom ? (
+                      <View style={styles.scrollDownWrap} pointerEvents="box-none">
+                        <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
+                      </View>
+                    ) : null}
+                  </View>
+                )}
 
-          <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
-            <KeyboardAvoidingView
-              style={{ flex: 1 }}
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
-            >
-              {messages.length === 0 ? (
-                <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-                  {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
-                    <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
-                    <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
-                    <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
-                  </>}
-                </ScrollView>
-              ) : (
-                <View style={{ flex: 1 }}>
-                  <FlatList
-                    ref={listRef}
-                    data={messages}
-                    keyExtractor={m => m.id}
-                    renderItem={renderMessage}
-                    contentContainerStyle={styles.messageList}
-                    keyboardDismissMode="interactive"
-                    keyboardShouldPersistTaps="handled"
-                    onScroll={onScroll}
-                    scrollEventThrottle={32}
-                    onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
-                  />
-                  {!atBottom ? (
-                    <View style={styles.scrollDownWrap} pointerEvents="box-none">
-                      <GlassCircleButton systemImage="arrow.down" glyph="↓" label="Scroll to latest" size={38} iconSize={16} onPress={() => listRef.current?.scrollToEnd({ animated: true })} />
+                {/* Message bar, pinned to the bottom */}
+                <View style={styles.composerWrap}>
+                  {mode !== 'fast' ? (
+                    <View style={styles.modePill} pointerEvents="none">
+                      <Text style={styles.modeText}>{mode === 'image' ? 'Image' : 'Thinking'}</Text>
                     </View>
                   ) : null}
-                </View>
-              )}
-
-              {/* Message bar, pinned to the bottom */}
-              <View style={styles.composerWrap}>
-                <View style={styles.barShadow}>
-                <Animated.View
-                  onLayout={e => {
-                    const next = Math.round(e.nativeEvent.layout.width);
-                    if (next > 0 && next !== barWidth) setBarWidth(next);
-                  }}
-                  style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
-                >
-                  {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
-                  {/* The tall state only: aurora rim, ice facets, frost, snow. */}
-                  {winterMounted ? (
-                    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
-                      <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.86)' }]} />
-                      <WinterSurface
-                        width={barWidth}
-                        height={grownBar}
-                        radius={30}
-                        spin={winterSpin}
-                        reduce={reduceMotion}
-                        base="rgba(8,14,22,0.86)"
-                      />
-                    </Animated.View>
-                  ) : null}
-                  <View style={styles.barRow}>
-                    <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                      <GlassCircle size={44} label="Options" onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
-                        <PlusGlyph size={22} />
-                      </GlassCircle>
-                    </Animated.View>
-                    <TextInput
-                      ref={inputRef}
-                      value={draft}
-                      onChangeText={setDraft}
-                      onFocus={() => { setFocused(true); grow(1); }}
-                      onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
-                      placeholder="Ask Zen"
-                      placeholderTextColor={tall ? 'rgba(233,244,255,0.82)' : c.sub}
-                      selectionColor="#29D9FF"
-                      multiline
-                      maxLength={20000}
-                      style={[styles.input, {
-                        color: tall ? '#EEF6FF' : c.text,
-                        fontSize: tall ? 19 : 17,
-                        lineHeight: tall ? 26 : 22,
-                        maxHeight: tall ? 160 : 120,
-                      }]}
-                      keyboardAppearance="dark"
-                      accessibilityLabel="Message Zen"
-                      testID="message-input"
-                    />
-                    <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
-                      <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
-                        <MicGlyph size={22} />
-                      </GlassCircle>
-                      <WinterSendOrb size={44} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                  <View style={styles.barShadow}>
+                    <Animated.View
+                      onLayout={e => {
+                        const next = Math.round(e.nativeEvent.layout.width);
+                        if (next > 0 && next !== barWidth) setBarWidth(next);
+                      }}
+                      style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
+                    >
+                      {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
+                      {/* The tall state only: aurora rim, ice facets, frost, snow. */}
+                      {winterMounted ? (
+                        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.86)' }]} />
+                          <WinterSurface
+                            width={barWidth}
+                            height={grownBar}
+                            radius={30}
+                            spin={winterSpin}
+                            reduce={reduceMotion}
+                            base="rgba(8,14,22,0.86)"
+                          />
+                        </Animated.View>
+                      ) : null}
+                      <View style={styles.barRow}>
+                        <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
+                          <GlassCircle size={44} label="Mode" onPress={cycleMode}>
+                            <PlusGlyph size={22} />
+                          </GlassCircle>
+                        </Animated.View>
+                        <TextInput
+                          ref={inputRef}
+                          value={draft}
+                          onChangeText={setDraft}
+                          onFocus={() => { setFocused(true); grow(1); }}
+                          onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
+                          placeholder={mode === 'image' ? 'Describe a picture' : 'Ask Zen'}
+                          placeholderTextColor={tall ? 'rgba(233,244,255,0.82)' : c.sub}
+                          selectionColor="#29D9FF"
+                          multiline
+                          maxLength={20000}
+                          style={[styles.input, {
+                            color: tall ? '#EEF6FF' : c.text,
+                            fontSize: tall ? 19 : 17,
+                            lineHeight: tall ? 26 : 22,
+                            maxHeight: tall ? 160 : 120,
+                          }]}
+                          keyboardAppearance="dark"
+                          accessibilityLabel="Message Zen"
+                          testID="message-input"
+                        />
+                        <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
+                          <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                            <MicGlyph size={22} />
+                          </GlassCircle>
+                          <WinterSendOrb size={44} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                        </Animated.View>
+                      </View>
+                      <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
+                        <GlassOrb size={46} label="Mode" spin={winterSpin} onPress={cycleMode}>
+                          <PlusGlyph size={22} />
+                        </GlassOrb>
+                        <View style={{ flex: 1 }} />
+                        <GlassOrb size={46} label="Voice input" spin={winterSpin} onPress={() => inputRef.current?.focus()}>
+                          <MicGlyph size={22} />
+                        </GlassOrb>
+                        <WinterSendOrb size={46} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                      </Animated.View>
                     </Animated.View>
                   </View>
-                  <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                    <GlassOrb size={46} label="Options" spin={winterSpin} onPress={() => setMode(mode === 'fast' ? 'thinking' : 'fast')}>
-                      <PlusGlyph size={22} />
-                    </GlassOrb>
-                    <View style={{ flex: 1 }} />
-                    <GlassOrb size={46} label="Voice input" spin={winterSpin} onPress={() => inputRef.current?.focus()}>
-                      <MicGlyph size={22} />
-                    </GlassOrb>
-                    <WinterSendOrb size={46} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
-                  </Animated.View>
-                </Animated.View>
                 </View>
-              </View>
-            </KeyboardAvoidingView>
+              </KeyboardAvoidingView>
+            </Animated.View>
+          </SafeAreaView>
+          <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
           </Animated.View>
-        </SafeAreaView>
-        <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
         </Animated.View>
-      </Animated.View>
       </View>
 
       {/* Sources sheet */}
-      <Modal visible={!!sourcesFor} animationType="slide" presentationStyle="pageSheet" transparent={Platform.OS !== 'ios'} onRequestClose={() => setSourcesFor(null)}>
+      <Modal
+        visible={!!sourcesFor} animationType="slide" presentationStyle="pageSheet" transparent={Platform.OS !== 'ios'} onRequestClose={() => setSourcesFor(null)}>
         <View style={styles.sheet}>
           <View style={styles.sheetHeader}>
             <Text style={styles.sheetTitle}>Sources</Text>
@@ -706,7 +779,8 @@ function ZenApp({ session }: { session: Session }) {
           </View>
           <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
             {(sourcesFor || []).map(s => (
-              <Pressable key={s.url} onPress={() => Linking.openURL(s.url).catch(() => undefined)} style={({ pressed }) => [styles.sourceRow, pressed && { opacity: 0.7 }]}>
+              <Pressable
+                key={s.url} onPress={() => Linking.openURL(s.url).catch(() => undefined)} style={({ pressed }) => [styles.sourceRow, pressed && { opacity: 0.7 }]}>
                 <Image source={{ uri: faviconOf(s.url) }} style={styles.sourceFav} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sourceDomain} numberOfLines={1}>{domainOf(s.url)}</Text>
@@ -733,12 +807,30 @@ function ZenApp({ session }: { session: Session }) {
         </Animated.View>
       ) : null}
 
+      {/* The image editor opens on the picture card, one tap */}
+      {editing ? (
+        <View style={styles.page}>
+          <ImageEditor
+            image={editing}
+            token={session.token}
+            onClose={() => setEditing(null)}
+            onSaved={next => {
+              setEditing(next);
+              setMessages(list => list.map(m => (m.image && m.image.id === next.id ? { ...m, image: next } : m)));
+            }}
+            onSendToChat={uri => {
+              setMessages(list => [...list, { id: newId(), role: 'assistant', text: '', sources: [], steps: [], sentImageUri: uri }]);
+              setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 120);
+            }}
+          />
+        </View>
+      ) : null}
+
       {phoneFlow ? (
         <View style={styles.page}>
           <PhoneAuth onCancel={() => setPhoneFlow(false)} />
         </View>
       ) : null}
-
       {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
     </View>
   );
@@ -781,6 +873,8 @@ const styles = StyleSheet.create({
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
   composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
+  modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: '#1C1C1F', alignItems: 'center', justifyContent: 'center' },
+  modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
   bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
@@ -810,7 +904,6 @@ const styles = StyleSheet.create({
   avatarLetter: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
   profileName: { color: '#F4F4F5', fontSize: 15, fontWeight: '600' },
   profileEmail: { color: '#8E8E93', fontSize: 13 },
-
   sheet: { flex: 1, backgroundColor: '#141416', paddingHorizontal: 18, paddingTop: 18, marginTop: Platform.OS === 'ios' ? 0 : 80, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   sheetTitle: { color: '#F4F4F5', fontSize: 20, fontWeight: '700' },
@@ -818,4 +911,7 @@ const styles = StyleSheet.create({
   sourceFav: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#FFFFFF' },
   sourceDomain: { color: '#8E8E93', fontSize: 13 },
   sourceTitle: { color: '#F4F4F5', fontSize: 15, marginTop: 2 },
+  sentWrap: { marginTop: 8, marginBottom: 14, alignSelf: 'flex-start' },
+  sentImage: { width: 240, height: 240, borderRadius: 18, backgroundColor: '#1C1C1F' },
+  sentNote: { color: '#8E8E93', fontSize: 12, marginTop: 6 },
 });
