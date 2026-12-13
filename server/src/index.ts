@@ -5,6 +5,7 @@ import { BotHandler, HttpBotApi, runBotPolling, setBotWebhook, shouldPollBot, ty
 import { TelegramGatewaySender } from './telegram.js';
 import { UserStore } from './store.js';
 import { writeAvatar } from './avatar.js';
+import { registerImageRoutes } from './imageapi.js';
 
 const env = readEnv();
 const log = {
@@ -16,7 +17,6 @@ const log = {
 const bot = env.telegramMode === 'bot'
   ? new HttpBotApi(env.telegramBotToken, env.telegramBotUsername)
   : undefined;
-
 // One service for the API and the bot, so a start token made by the app is
 // visible to the chat that opens it.
 const codes = new PhoneCodeService({
@@ -47,6 +47,9 @@ const profile: BotProfileApi = {
 };
 
 const app = buildApp({ env, bot, codes, store, profile, log });
+
+// Images: one route in, one picture out. The provider is chosen on the server.
+registerImageRoutes(app, env, log);
 
 app.listen({ port: env.port, host: '0.0.0.0' })
   .then(async address => {
