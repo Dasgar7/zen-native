@@ -1,5 +1,6 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { API_BASE } from './env';
+import type { ZenImage } from './imageapi';
 
 export type Source = { url: string; title?: string };
 export type Step = { id: string; kind: 'search' | 'page'; status: string; query?: string; url?: string; title?: string };
@@ -12,6 +13,12 @@ export type ChatMessage = {
   model?: string;
   upgrade?: boolean;
   error?: boolean;
+  /** A picture that came back from the image route. */
+  image?: ZenImage;
+  /** A prompt that is still being painted. */
+  pendingImage?: string;
+  /** A picture made on the phone and sent into the chat. */
+  sentImageUri?: string;
 };
 
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -26,6 +33,7 @@ export function fromParts(id: string, role: string, parts: unknown): ChatMessage
     else if (p?.type === 'data-research-step' && p.data) msg.steps.push(p.data as Step);
     else if (p?.type === 'data-model' && p.data?.model) msg.model = String(p.data.model);
     else if (p?.type === 'data-upgrade') msg.upgrade = true;
+    else if (p?.type === 'data-image' && p.data?.id) msg.image = p.data as ZenImage;
   }
   return msg;
 }
