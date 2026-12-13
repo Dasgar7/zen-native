@@ -18,6 +18,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "Zen uses your photo for your profile.",
+        "NSPhotoLibraryAddUsageDescription": "Zen saves the pictures you edit to your photos.",
         "NSCameraUsageDescription": "Zen uses the camera to take your profile photo.",
         "CFBundleURLTypes": [
           {
@@ -74,6 +75,14 @@
         {
           "photosPermission": "Zen uses your photo for your profile.",
           "cameraPermission": "Zen uses the camera to take your profile photo."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Zen uses your photo for your profile.",
+          "savePhotosPermission": "Zen saves the pictures you edit to your photos.",
+          "isAccessMediaLocationEnabled": false
         }
       ]
     ],
