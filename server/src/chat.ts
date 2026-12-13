@@ -1,6 +1,8 @@
 /**
  * Chat replies from Google Gemini. Free tier only, Node fetch and streams only,
  * so the reply flows to the app while Google is still writing it.
+ *
+ * If SMITH_URL is set, GNX Smith (our own llama.cpp server) answers instead.
  */
 
 export type ChatMode = 'instant' | 'think';
@@ -67,8 +69,12 @@ export async function streamGemini(options: {
   signal?: AbortSignal;
   /** Tests pass a fake; production uses the global fetch. */
   fetchImpl?: typeof fetch;
+  /** Our own OpenAI-compatible server; overrides Gemini when set. */
+  smithUrl?: string;
 }): Promise<void> {
   const doFetch = options.fetchImpl ?? fetch;
+  const smithBase = (options.smithUrl ?? process.env.SMITH_URL ?? '').trim().replace(/\/+$/, '');
+  if (smithBase) return streamSmith({ ...options, base: smithBase, doFetch });
   const res = await doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -115,4 +121,59 @@ export async function streamGemini(options: {
   }
   buffer += decoder.decode();
   if (buffer.trim()) handleLine(buffer.trim());
+}
+
+/** Ask GNX Smith (llama.cpp OpenAI API) and stream its answer the same way. */
+async function streamSmith(options: {
+  base: string;
+  systemInstruction: string;
+  contents: GeminiContent[];
+  onDelta: (text: string) => void;
+  signal?: AbortSignal;
+  doFetch: typeof fetch;
+}): Promise<void> {
+  const messages: Array<{ role: string; content: string }> = [
+    { role: 'system', content: options.systemInstruction },
+  ];
+  for (const turn of options.contents) {
+    const text = turn.parts.map(p => p.text).join('\n\n').trim();
+    if (!text) continue;
+    messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
+  }
+  const res = await options.doFetch(`${options.base}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 512 }),
+    signal: options.signal,
+  });
+  if (!res.ok || !res.body) {
+    const detail = await res.text().catch(() => '');
+    throw new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const handle = (line: string) => {
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let event: any;
+    try { event = JSON.parse(payload); } catch { return; }
+    if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
+    const delta = event?.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string' && delta) options.onDelta(delta);
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index: number;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).replace(/\r$/, '');
+      buffer = buffer.slice(index + 1);
+      handle(line);
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) handle(buffer.trim());
 }
