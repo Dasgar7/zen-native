@@ -95,6 +95,15 @@ test('the system prompt uses the name and the Zen voice', () => {
   assert.match(prompt, /short and clear/);
 });
 
+test('the prompt says who Dasgar is and forbids invented facts', () => {
+  const prompt = systemPrompt();
+  assert.match(prompt, /Dasgar/);
+  assert.match(prompt, /CEO and founder of Genex/);
+  assert.match(prompt, /Never invent facts about Dasgar/);
+  assert.match(prompt, /Never argue/);
+  assert.doesNotMatch(prompt, /fictional/i);
+});
+
 test('POST /api/chat streams text deltas from Gemini', async () => {
   const calls: Array<{ url: string; body: any }> = [];
   const h = await harness('test-key', fakeGemini(calls));
@@ -120,6 +129,7 @@ test('POST /api/chat streams text deltas from Gemini', async () => {
     assert.match(calls[0]!.url, /key=test-key/);
     assert.match(calls[0]!.body.systemInstruction.parts[0].text, /Ada/);
     assert.deepEqual(calls[0]!.body.contents, buildContents(chatBody.messages));
+    assert.deepEqual(calls[0]!.body.tools, [{ google_search: {} }], 'search grounding is on');
   } finally {
     await h.app.close();
   }
@@ -201,6 +211,7 @@ test('a stream that dies after 100 tokens continues and ends complete, with no e
     assert.match(partial.parts[0].text, /word100 $/);
     assert.equal(last.role, 'user');
     assert.equal(last.parts[0].text, CONTINUE_INSTRUCTION);
+    assert.deepEqual(calls[1]!.body.tools, [{ google_search: {} }], 'the retry keeps search grounding');
   } finally {
     await h.app.close();
   }
