@@ -7,7 +7,7 @@ import { buildApp } from '../src/app.js';
 import { readEnv } from '../src/env.js';
 import { UserStore } from '../src/store.js';
 import { signSession } from '../src/token.js';
-import { buildContents, systemPrompt } from '../src/chat.js';
+import { buildContents, CONTINUE_INSTRUCTION, systemPrompt } from '../src/chat.js';
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -26,6 +26,30 @@ const fakeGemini = (calls: Array<{ url: string; body: any }>): typeof fetch => (
     'data: {"candidates":[{"content":{"parts":[{"text":"I am ","thought":false}]}}]}\n\n',
     'data: {"candidates":[{"content":{"parts":[{"text":"secret thought","thought":true}]}}]}\n\n',
     'data: {"candidates":[{"content":{"parts":[{"text":"Zen."}]},"finishReason":"STOP"}]}\n\n',
+  ]), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}) as unknown as typeof fetch;
+
+/** A fake Gemini whose first stream sends 100 tokens and then dies, then continues. */
+const dyingGemini = (calls: Array<{ url: string; body: any }>): typeof fetch => (async (input: any, init: any) => {
+  calls.push({ url: String(input), body: JSON.parse(String(init.body)) });
+  if (calls.length === 1) {
+    const encoder = new TextEncoder();
+    let count = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (count < 100) {
+          count++;
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: `word${count} ` }] } }] })}\n\n`));
+          return;
+        }
+        // The socket dies after 100 tokens, mid-answer.
+        throw new Error('network died');
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }
+  return new Response(sse([
+    `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'and the essay ends here.' }] }, finishReason: 'STOP' }] })}\n\n`,
   ]), { status: 200, headers: { 'content-type': 'text/event-stream' } });
 }) as unknown as typeof fetch;
 
@@ -66,7 +90,7 @@ test('buildContents maps roles, merges turns and drops empty text', () => {
 
 test('the system prompt uses the name and the Zen voice', () => {
   const prompt = systemPrompt('Ada');
-  assert.match(prompt, /You are Zen/);
+  assert.match(prompt, /You are GNX Smith/);
   assert.match(prompt, /Ada/);
   assert.match(prompt, /short and clear/);
 });
@@ -135,6 +159,72 @@ test('a Google failure becomes one error event, not the raw error', async () => 
     assert.match(text, /data: \[DONE\]/);
     assert.doesNotMatch(text, /bad key/);
     assert.doesNotMatch(text, /INVALID_ARGUMENT/);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('a stream that dies after 100 tokens continues and ends complete, with no error event', async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const h = await harness('test-key', dyingGemini(calls));
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    assert.equal(res.status, 200);
+    const wire = await res.text();
+
+    // The answer goes out as deltas and the rest follows the break.
+    const deltas = wire.split('\n\n')
+      .map(chunk => chunk.trim())
+      .filter(chunk => chunk.startsWith('data: {'))
+      .map(chunk => JSON.parse(chunk.slice(6)) as Record<string, any>)
+      .filter(event => event.type === 'text-delta')
+      .map(event => event.delta as string);
+    const answer = deltas.join('');
+    assert.match(answer, /word100 /, 'the first 100 tokens reached the app');
+    assert.match(answer, /and the essay ends here\.$/, 'the answer ends complete');
+    assert.doesNotMatch(wire, /"type":"error"/, 'no error event after text was sent');
+    assert.doesNotMatch(wire, /Zen could not answer/);
+    assert.match(wire, /data: \[DONE\]\n\n$/);
+
+    // The second call continues from the partial answer, without a repeat.
+    assert.equal(calls.length, 2, 'one retry after the break');
+    const resumed = calls[1]!.body.contents;
+    const last = resumed[resumed.length - 1];
+    const partial = resumed[resumed.length - 2];
+    assert.equal(partial.role, 'model');
+    assert.match(partial.parts[0].text, /word100 $/);
+    assert.equal(last.role, 'user');
+    assert.equal(last.parts[0].text, CONTINUE_INSTRUCTION);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('a stream that fails before the first token is tried twice, then one error event', async () => {
+  let attempts = 0;
+  const failing = (async () => {
+    attempts++;
+    return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+  }) as unknown as typeof fetch;
+  const h = await harness('test-key', failing);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    const wire = await res.text();
+    assert.equal(attempts, 2, 'two tries before giving up');
+    assert.match(wire, /data: \{"type":"error","errorText":"Zen could not answer. Please try again."\}/);
+    assert.match(wire, /data: \[DONE\]/);
   } finally {
     await h.app.close();
   }
