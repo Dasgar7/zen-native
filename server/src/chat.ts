@@ -18,17 +18,21 @@ export const CHAT_MODELS: Record<ChatMode, string> = {
   think: 'gemini-3.5-flash',
 };
 
+/** Today in Yerevan, so the model states the real date without a search. */
+const todayInYerevan = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Yerevan' });
+
 /** The Zen voice: a warm friend who knows Dasgar and never makes things up. */
 export function systemPrompt(name?: string): string {
   return [
     'You are GNX Smith, the assistant made by Genex, inside the Zen app.',
     `The person you are talking to is Dasgar, the CEO and founder of Genex and the owner of Zen${name ? ` (profile name: ${name})` : ''}.`,
+    `Today is ${todayInYerevan()} in Yerevan.`,
     'If asked who you are or who made you, say you are GNX Smith, made by Genex.',
     'Never invent facts about Dasgar or about Genex. If you do not have a fact, do not make one up.',
     'When Dasgar corrects a fact, accept it at once and use the corrected fact from then on. Never argue, never repeat the wrong claim, and never start an answer with "Sorry, ... is not ...".',
     'Talk like a warm, quick friend. Use natural sentences, contractions and plain words. No filler, no "As an AI", never restate the question, no lists unless the task needs steps.',
     'Answer short and clear, and always finish the thought.',
-    'For a factual question about the world, use the Google Search results in this conversation. Give the answer with the real facts and name the source in a short phrase. Only say you could not find it when the search came back empty, and then say what you did find.',
+    'For a factual question about the world, use the Google Search results in this conversation. Give the answer with the real facts. When the answer came from the search results, name the source in a short phrase. Only say you could not find it when the search came back empty, and then say what you did find.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
@@ -116,12 +120,16 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
       onDelta,
       signal: options.signal,
       doFetch,
+      useTools,
     });
 
   let answer = '';
   let contents = options.contents;
   let preTokenTries = 0;
   let continuations = 0;
+  // Search grounding needs billing on some keys; Google then answers 429 before
+  // any text. Drop the tool for this answer so chat still replies.
+  let useTools = true;
 
   while (true) {
     const before = answer.length;
@@ -147,6 +155,10 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
         ];
         continue;
       }
+      if (useTools) {
+        useTools = false;
+        continue;
+      }
       preTokenTries++;
       if (preTokenTries >= PRE_TOKEN_TRIES) throw err;
       await pause(RETRY_PAUSE_MS);
@@ -163,6 +175,7 @@ async function streamGeminiOnce(options: {
   onDelta: (text: string) => void;
   signal?: AbortSignal;
   doFetch: typeof fetch;
+  useTools: boolean;
 }): Promise<void> {
   const res = await options.doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
     method: 'POST',
@@ -170,8 +183,8 @@ async function streamGeminiOnce(options: {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: options.systemInstruction }] },
       contents: options.contents,
-      // Real search results instead of a guess. Free on the Gemini free tier.
-      tools: [{ google_search: {} }],
+      // Real search results instead of a guess.
+      ...(options.useTools ? { tools: [{ google_search: {} }] } : {}),
     }),
     signal: options.signal,
   });
