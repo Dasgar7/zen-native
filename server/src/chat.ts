@@ -32,7 +32,7 @@ export function systemPrompt(name?: string): string {
     'When Dasgar corrects a fact, accept it at once and use the corrected fact from then on. Never argue, never repeat the wrong claim, and never start an answer with "Sorry, ... is not ...".',
     'Talk like a warm, quick friend. Use natural sentences, contractions and plain words. No filler, no "As an AI", never restate the question, no lists unless the task needs steps.',
     'Answer short and clear, and always finish the thought.',
-    'For a factual question about the world, use the Google Search results in this conversation. Give the answer with the real facts. When the answer came from the search results, name the source in a short phrase. Only say you could not find it when the search came back empty, and then say what you did find.',
+    'Never answer "I do not know" or ask for more context when the question is factual. Say what you know, and be honest about it. If you truly have nothing, say in one line that live search is coming to Zen.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
@@ -120,16 +120,12 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
       onDelta,
       signal: options.signal,
       doFetch,
-      useTools,
     });
 
   let answer = '';
   let contents = options.contents;
   let preTokenTries = 0;
   let continuations = 0;
-  // Search grounding needs billing on some keys; Google then answers 429 before
-  // any text. Drop the tool for this answer so chat still replies.
-  let useTools = true;
 
   while (true) {
     const before = answer.length;
@@ -155,10 +151,6 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
         ];
         continue;
       }
-      if (useTools) {
-        useTools = false;
-        continue;
-      }
       preTokenTries++;
       if (preTokenTries >= PRE_TOKEN_TRIES) throw err;
       await pause(RETRY_PAUSE_MS);
@@ -175,16 +167,14 @@ async function streamGeminiOnce(options: {
   onDelta: (text: string) => void;
   signal?: AbortSignal;
   doFetch: typeof fetch;
-  useTools: boolean;
 }): Promise<void> {
   const res = await options.doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    // No tools field: Google Search grounding answers 429 on this free key.
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: options.systemInstruction }] },
       contents: options.contents,
-      // Real search results instead of a guess.
-      ...(options.useTools ? { tools: [{ google_search: {} }] } : {}),
     }),
     signal: options.signal,
   });
