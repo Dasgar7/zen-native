@@ -217,6 +217,37 @@ test('a stream that dies after 100 tokens continues and ends complete, with no e
   }
 });
 
+test('a key without search permission still answers, without the tool', async () => {
+  const calls: Array<{ url: string; body: any }> = [];
+  const noSearch = (async (input: any, init: any) => {
+    calls.push({ url: String(input), body: JSON.parse(String(init.body)) });
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
+    }
+    return new Response(sse([
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'I am GNX Smith, made by Genex.' }] }, finishReason: 'STOP' }] })}\n\n`,
+    ]), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }) as unknown as typeof fetch;
+  const h = await harness('test-key', noSearch);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const res = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(chatBody),
+    });
+    const wire = await res.text();
+    assert.equal(calls.length, 2, 'search first, then plain');
+    assert.deepEqual(calls[0]!.body.tools, [{ google_search: {} }]);
+    assert.equal(calls[1]!.body.tools, undefined, 'the second try drops the tool');
+    assert.match(wire, /made by Genex/);
+    assert.doesNotMatch(wire, /"type":"error"/);
+  } finally {
+    await h.app.close();
+  }
+});
+
 test('a stream that fails before the first token is tried twice, then one error event', async () => {
   let attempts = 0;
   const failing = (async () => {
@@ -233,7 +264,7 @@ test('a stream that fails before the first token is tried twice, then one error 
       body: JSON.stringify(chatBody),
     });
     const wire = await res.text();
-    assert.equal(attempts, 2, 'two tries before giving up');
+    assert.equal(attempts, 3, 'search try, then two plain tries, then give up');
     assert.match(wire, /data: \{"type":"error","errorText":"Zen could not answer. Please try again."\}/);
     assert.match(wire, /data: \[DONE\]/);
   } finally {
