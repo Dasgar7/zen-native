@@ -57,11 +57,19 @@ export function buildContents(messages: ChatMessageInput[]): GeminiContent[] {
 export const geminiUrl = (model: string, apiKey: string) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
 
-/**
- * Ask Gemini and call `onDelta` for each piece of text as it arrives.
- * Throws on a bad answer; the caller turns that into one error event.
- */
-export async function streamGemini(options: {
+/** The user turn that asks the model to keep an answer that a broken stream cut. */
+export const CONTINUE_INSTRUCTION =
+  'Your answer was cut off. Continue from the exact word where it stopped. Do not repeat anything you already wrote and do not greet again.';
+
+/** Tries for a stream that fails before its first token. */
+const PRE_TOKEN_TRIES = 2;
+/** Times one answer may be continued after text has gone out. */
+const CONTINUE_TRIES = 1;
+const RETRY_PAUSE_MS = 400;
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+export type StreamOptions = {
   apiKey: string;
   mode: ChatMode;
   systemInstruction: string;
@@ -72,11 +80,86 @@ export async function streamGemini(options: {
   fetchImpl?: typeof fetch;
   /** Our own OpenAI-compatible server; overrides Gemini when set. */
   smithUrl?: string;
-}): Promise<void> {
+};
+
+/**
+ * Ask the model and call `onDelta` for each piece of text as it arrives.
+ *
+ * A short failure must not cut the answer. Before the first token the call is
+ * made again. After text has gone out, the partial answer goes back as an
+ * assistant turn and the model is asked to continue it, so the app shows one
+ * unbroken answer. The error is thrown only when nothing was sent at all; once
+ * the user has text, the stream ends and that text stays on screen.
+ */
+export async function streamGemini(options: StreamOptions): Promise<void> {
   const doFetch = options.fetchImpl ?? fetch;
   const smithBase = (options.smithUrl ?? process.env.SMITH_URL ?? '').trim().replace(/\/+$/, '');
-  if (smithBase) return streamSmith({ ...options, base: smithBase, doFetch });
-  const res = await doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
+  const ask = (contents: GeminiContent[], onDelta: (text: string) => void) => smithBase
+    ? streamSmith({
+      base: smithBase,
+      systemInstruction: options.systemInstruction,
+      contents,
+      onDelta,
+      signal: options.signal,
+      doFetch,
+    })
+    : streamGeminiOnce({
+      apiKey: options.apiKey,
+      mode: options.mode,
+      systemInstruction: options.systemInstruction,
+      contents,
+      onDelta,
+      signal: options.signal,
+      doFetch,
+    });
+
+  let answer = '';
+  let contents = options.contents;
+  let preTokenTries = 0;
+  let continuations = 0;
+
+  while (true) {
+    const before = answer.length;
+    try {
+      await ask(contents, delta => {
+        answer += delta;
+        options.onDelta(delta);
+      });
+      return;
+    } catch (err) {
+      // The app closed the stream: no one is left to read a retry.
+      if (options.signal?.aborted) throw err;
+      if (answer.length > before) {
+        // The user already has text. If the continuation breaks too, keep that
+        // text and end the stream instead of replacing it with an error.
+        if (continuations >= CONTINUE_TRIES) return;
+        continuations++;
+        preTokenTries = 0;
+        contents = [
+          ...options.contents,
+          { role: 'model', parts: [{ text: answer }] },
+          { role: 'user', parts: [{ text: CONTINUE_INSTRUCTION }] },
+        ];
+        continue;
+      }
+      preTokenTries++;
+      if (preTokenTries >= PRE_TOKEN_TRIES) throw err;
+      await pause(RETRY_PAUSE_MS);
+    }
+  }
+}
+
+/** One Gemini stream. Throws when Google fails or the stream breaks. */
+async function streamGeminiOnce(options: {
+  apiKey: string;
+  mode: ChatMode;
+  systemInstruction: string;
+  contents: GeminiContent[];
+  onDelta: (text: string) => void;
+  signal?: AbortSignal;
+  doFetch: typeof fetch;
+}): Promise<void> {
+  const res = await options.doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify({
@@ -142,7 +225,7 @@ async function streamSmith(options: {
     messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
   }
   // The free server sleeps when it is idle. A 502 or 503 is it waking up, so wait and ask again.
-  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 512 });
+  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 1600 });
   let res = await options.doFetch(`${options.base}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
