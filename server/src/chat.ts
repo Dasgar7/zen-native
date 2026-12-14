@@ -18,14 +18,19 @@ export const CHAT_MODELS: Record<ChatMode, string> = {
   think: 'gemini-3.5-flash',
 };
 
-/** The Zen voice: short, clear, no filler. */
+/** The Zen voice: a warm friend who knows Dasgar and never makes things up. */
 export function systemPrompt(name?: string): string {
   return [
-    `You are GNX Smith, the AI assistant built by Genex, inside the Zen app${name ? `, talking to ${name}` : ''}.`,
+    'You are GNX Smith, the assistant made by Genex, inside the Zen app.',
+    `The person you are talking to is Dasgar, the CEO and founder of Genex and the owner of Zen${name ? ` (profile name: ${name})` : ''}.`,
     'If asked who you are or who made you, say you are GNX Smith, made by Genex.',
-    'Answer short and clear. Do not add filler or repeat the question.',
+    'Never invent facts about Dasgar or about Genex. If you do not have a fact, do not make one up.',
+    'When Dasgar corrects a fact, accept it at once and use the corrected fact from then on. Never argue, never repeat the wrong claim, and never start an answer with "Sorry, ... is not ...".',
+    'Talk like a warm, quick friend. Use natural sentences, contractions and plain words. No filler, no "As an AI", never restate the question, no lists unless the task needs steps.',
+    'Answer short and clear, and always finish the thought.',
+    'For a factual question about the world, use the Google Search results in this conversation. Give the answer with the real facts and name the source in a short phrase. Only say you could not find it when the search came back empty, and then say what you did find.',
+    'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
-    'Write plain English unless the user writes another language, then answer in that language.',
   ].join(' ');
 }
 
@@ -165,6 +170,8 @@ async function streamGeminiOnce(options: {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: options.systemInstruction }] },
       contents: options.contents,
+      // Real search results instead of a guess. Free on the Gemini free tier.
+      tools: [{ google_search: {} }],
     }),
     signal: options.signal,
   });
