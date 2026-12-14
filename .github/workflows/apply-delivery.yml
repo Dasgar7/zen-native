@@ -1,0 +1,30 @@
+name: Apply delivered app files
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-delivery.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply the delivered parts
+        run: |
+          set -euo pipefail
+          git apply -v .deliver/chat.patch
+          for n in 1 2 3 4; do git apply -v ".deliver/del$n.patch"; done
+          git rm -r -q .deliver .github/workflows/apply-delivery.yml .github/workflows/ping.yml
+
+      - name: Commit and push
+        run: |
+          git config user.name "Zen delivery"
+          git config user.email "noreply@genex.local"
+          git add -A
+          git commit -m "Zen: live search inside chat, source bubbles and a flat message bar"
+          git push
