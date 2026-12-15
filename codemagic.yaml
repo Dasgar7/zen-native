@@ -173,6 +173,9 @@ workflows:
           flow voice.yaml
           shot shot-7-voice-mic.png
 
+          flow voice-deny.yaml
+          shot shot-8-voice-denied.png
+
           flow voice-close.yaml
 
           flow bar.yaml

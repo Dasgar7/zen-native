@@ -1,0 +1,14 @@
+appId: ai.zen.app
+---
+# Step 3d: tap the big circle, refuse the mic, and check the denied state shows
+# a clear message with an Open Settings button.
+- tapOn: "Turn on the microphone"
+- extendedWaitUntil:
+    visible: "Don't Allow"
+    timeout: 10000
+- tapOn: "Don't Allow"
+- extendedWaitUntil:
+    visible: "Open Settings"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000
