@@ -8,6 +8,7 @@ import { readEnv } from '../src/env.js';
 import { UserStore } from '../src/store.js';
 import { signSession } from '../src/token.js';
 import { buildContents, CONTINUE_INSTRUCTION, systemPrompt } from '../src/chat.js';
+import { cleanQuery, keyTerms, scorePage } from '../src/search.js';
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -298,10 +299,10 @@ const searchThenGemini = (counts: { search: number; gemini: Array<{ url: string;
     return new Response(JSON.stringify({
       answer: 'Max Verstappen won the Abu Dhabi Grand Prix.',
       sources: [
-        { title: 'Abu Dhabi GP report', url: 'https://www.formula1.com/en/latest/abu-dhabi', snippet: 'Max Verstappen won.' },
-        { title: '2026 race results', url: 'https://www.espn.com/f1/results', snippet: 'Full standings.' },
+        { title: 'F1 Abu Dhabi GP race report', url: 'https://www.formula1.com/en/latest/abu-dhabi', snippet: 'Max Verstappen won the F1 race.' },
+        { title: '2026 F1 race results', url: 'https://www.espn.com/f1/results', snippet: 'Full standings.' },
       ],
-      parts: [{ text: 'Max Verstappen won the Abu Dhabi Grand Prix.', url: 'https://www.formula1.com/en/latest/abu-dhabi', score: 1 }],
+      parts: [{ text: 'Max Verstappen won the Abu Dhabi Grand Prix F1 race.', url: 'https://www.formula1.com/en/latest/abu-dhabi', score: 1 }],
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   counts.gemini.push({ url, body: JSON.parse(String(init.body)) });
@@ -336,7 +337,7 @@ test('a factual question searches first and shows status, sources, the answer an
     assert.equal(events[0]!.text, 'Hm, let me search about Who won the last F1 race?');
     assert.deepEqual(events[1], {
       type: 'source',
-      title: 'Abu Dhabi GP report',
+      title: 'F1 Abu Dhabi GP race report',
       url: 'https://www.formula1.com/en/latest/abu-dhabi',
       site: 'formula1.com',
       logo: 'https://formula1.com/favicon.ico',
@@ -348,9 +349,11 @@ test('a factual question searches first and shows status, sources, the answer an
     assert.equal(counts.gemini.length, 1);
     const body = counts.gemini[0]!.body;
     assert.equal('tools' in body, false, 'no tools: grounding 429s on this key');
-    assert.match(body.systemInstruction.parts[0].text, /Live web results for the question/);
+    assert.match(body.systemInstruction.parts[0].text, /Live web pages for the question/);
     assert.match(body.systemInstruction.parts[0].text, /Max Verstappen won the Abu Dhabi Grand Prix/);
-    assert.match(body.systemInstruction.parts[0].text, /Answer only from these results/);
+    assert.match(body.systemInstruction.parts[0].text, /Answer from these pages/);
+    assert.match(body.systemInstruction.parts[0].text, /use your own knowledge/);
+    assert.match(body.systemInstruction.parts[0].text, /Never reply that you could not find the answer/);
     assert.match(body.systemInstruction.parts[0].text, /You are GNX Smith/);
   } finally {
     delete process.env.GNX_SEARCH_URL;
@@ -383,15 +386,20 @@ test('a greeting answers plain, with no search and no search events', async () =
   }
 });
 
-test('a dead search service is not mentioned and the answer stays normal', async () => {
+test('a dead search is not mentioned, sends no search events and the answer stays normal', async () => {
   const counts = { search: 0, gemini: [] as Array<{ url: string; body: any }> };
   process.env.GNX_SEARCH_URL = 'https://search.test';
   const downFetch = (async (input: any, init: any) => {
-    if (String(input).startsWith('https://search.test')) {
+    const url = String(input);
+    if (url.startsWith('https://search.test')) {
       counts.search++;
       return new Response('down', { status: 502 });
     }
-    counts.gemini.push({ url: String(input), body: JSON.parse(String(init.body)) });
+    // Every free source is down too.
+    if (/wikipedia\.org|duckduckgo\.com|bing\.com|news\.google\.com/.test(url)) {
+      return new Response('down', { status: 502 });
+    }
+    counts.gemini.push({ url, body: JSON.parse(String(init.body)) });
     return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Hey Dasgar!"}]}}]}\n\n']), { status: 200 });
   }) as unknown as typeof fetch;
   const h = await harness('test-key', downFetch);
@@ -405,10 +413,27 @@ test('a dead search service is not mentioned and the answer stays normal', async
     }).then(res => res.text());
     assert.equal(counts.search, 1);
     const events = eventsOf(wire);
-    assert.deepEqual(events.map(event => event.type), ['status', 'text-delta']);
-    assert.doesNotMatch(counts.gemini[0]!.body.systemInstruction.parts[0].text, /Live web results/);
+    assert.deepEqual(events.map(event => event.type), ['text-delta'], 'no status and no sources when search is down');
+    assert.doesNotMatch(wire, /let me search/);
+    assert.doesNotMatch(counts.gemini[0]!.body.systemInstruction.parts[0].text, /Live web pages/);
   } finally {
     delete process.env.GNX_SEARCH_URL;
     await h.app.close();
   }
+});
+
+test('the clean query drops question words and the key terms are the entities', () => {
+  assert.equal(cleanQuery('Who is the president of France?'), 'president of France');
+  assert.equal(cleanQuery('What is the weather in Yerevan today?'), 'weather in Yerevan');
+  assert.equal(cleanQuery('Who won the last F1 race?'), 'F1 race');
+  assert.deepEqual(keyTerms('Who is the president of France?'), ['president', 'france']);
+});
+
+test('pages that miss a key entity are dropped, pages with all entities are kept', () => {
+  const q = 'Who is the president of France?';
+  assert.equal(scorePage(q, { title: 'President of the United States - Wikipedia', snippet: 'The president of the United States is the head of state.' }), 0);
+  assert.equal(scorePage(q, { title: 'President Definition & Meaning - Merriam-Webster', snippet: 'president noun' }), 0);
+  assert.ok(scorePage(q, { title: 'President of France - Wikipedia', snippet: 'The president of France is the head of state.' }) > 0);
+  assert.equal(scorePage('Who won the last F1 race?', { title: 'Weather in Yerevan', snippet: 'Sunny' }), 0);
+  assert.ok(scorePage('Who won the last F1 race?', { title: 'F1 2026 results: Winners from every race', snippet: 'F1 results' }) > 0);
 });
