@@ -1,0 +1,13 @@
+appId: ai.zen.app
+---
+# Step 6: put the keyboard away, open the sidebar, and wait for the saved chat
+# list to settle. The workflow takes the sidebar screenshot after this flow.
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "France president"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000

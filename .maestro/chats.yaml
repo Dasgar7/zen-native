@@ -1,0 +1,10 @@
+appId: ai.zen.app
+---
+# Step 7: open an old chat from the sidebar and wait for its saved history,
+# including the answer and the process block.
+- tapOn: "France president"
+- extendedWaitUntil:
+    visible: ".*Emmanuel Macron.*"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 5000

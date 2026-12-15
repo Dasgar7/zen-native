@@ -68,6 +68,8 @@ type Handlers = {
   onFound?: (items: Source[], count: number) => void;
   /** How many pages were read, for the process block. */
   onRead?: (count: number) => void;
+  /** True when the server saved both turns of this exchange. */
+  onSaved?: (saved: boolean) => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
@@ -77,6 +79,10 @@ export async function streamChat(opts: {
   mode: 'instant' | 'think';
   history: ChatMessage[];
   signal: AbortSignal;
+  /** A saved chat id; the server writes both messages into it. */
+  chatId?: string;
+  userMessageId?: string;
+  assistantMessageId?: string;
 } & Handlers) {
   const messages = opts.history
     .filter(m => m.text.trim() && !m.error)
@@ -101,7 +107,14 @@ export async function streamChat(opts: {
     const res = await expoFetch(`${API_BASE}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${opts.token}` },
-      body: JSON.stringify({ messages, threadId: opts.threadId, mode: opts.mode }),
+      body: JSON.stringify({
+        messages,
+        threadId: opts.threadId,
+        mode: opts.mode,
+        ...(opts.chatId ? { chatId: opts.chatId } : {}),
+        ...(opts.userMessageId ? { userMessageId: opts.userMessageId } : {}),
+        ...(opts.assistantMessageId ? { assistantMessageId: opts.assistantMessageId } : {}),
+      }),
       signal: guard.signal,
     });
     if (!res.ok) {
@@ -149,6 +162,7 @@ export async function streamChat(opts: {
             opts.onFile?.({ name: typeof ev.name === 'string' ? ev.name : 'index.html', title: typeof ev.title === 'string' ? ev.title : 'index.html', content: ev.content });
           }
           break;
+        case 'saved': opts.onSaved?.(Boolean(ev.saved)); break;
         case 'data-upgrade': opts.onUpgrade(); break;
         case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
       }

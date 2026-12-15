@@ -1,5 +1,6 @@
 /** HTTP client for the Zen auth server. */
 import { API_BASE, API_CONFIGURED } from './env';
+import type { Chat as SavedChat, StoredMessage } from './chats';
 
 export type SessionUser = {
   id: string;
@@ -60,12 +61,13 @@ async function request<T>(
   path: string,
   body?: Record<string, unknown>,
   token?: string,
+  timeoutMs = 20_000,
 ): Promise<T> {
   if (!API_CONFIGURED) {
     throw new ApiError('config', 'The app has no server address. Set EXPO_PUBLIC_API_BASE_URL and rebuild.', 0);
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -84,7 +86,13 @@ async function request<T>(
     clearTimeout(timer);
   }
 
-  const json = (await res.json().catch(() => null)) as (T & ErrorBody) | null;
+  // A 204 answer (for example after a delete) has no body, and that is a success.
+  const raw = res.status === 204 ? '' : await res.text();
+  let json: (T & ErrorBody) | null = null;
+  if (raw) {
+    try { json = JSON.parse(raw) as T & ErrorBody; } catch { json = null; }
+  }
+  if (res.ok && res.status === 204) return undefined as T;
   if (!res.ok) {
     const error = json?.error;
     throw new ApiError(
@@ -136,3 +144,21 @@ export const saveConnectorKey = (token: string, id: string, key: string) =>
 
 export const removeConnector = (token: string, id: string) =>
   request<{ connected: boolean }>('DELETE', `/connectors/${encodeURIComponent(id)}`, undefined, token);
+
+// ---- Saved chats (the server keeps them in Supabase for this account) ----
+export const listChats = (token: string) => request<{ chats: SavedChat[] }>('GET', '/chats', undefined, token, 10_000);
+
+export const createChat = (token: string, title?: string) =>
+  request<{ chat: SavedChat }>('POST', '/chats', title ? { title } : {}, token, 6_000);
+
+export const getChat = (token: string, id: string) =>
+  request<{ chat: SavedChat; messages: StoredMessage[] }>('GET', `/chats/${encodeURIComponent(id)}`, undefined, token, 12_000);
+
+export const appendMessage = (token: string, chatId: string, message: StoredMessage) =>
+  request<{ message: StoredMessage; chat: SavedChat }>('POST', `/chats/${encodeURIComponent(chatId)}/messages`, message as unknown as Record<string, unknown>, token, 12_000);
+
+export const renameChat = (token: string, id: string, title: string) =>
+  request<{ chat: SavedChat }>('PATCH', `/chats/${encodeURIComponent(id)}`, { title }, token, 10_000);
+
+export const deleteChat = (token: string, id: string) =>
+  request<{ ok: boolean }>('DELETE', `/chats/${encodeURIComponent(id)}`, undefined, token, 10_000);

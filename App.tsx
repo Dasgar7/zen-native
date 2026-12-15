@@ -15,8 +15,8 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassCircleButton, type ChatMode } from './NativeControls';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
-import { supabase, type Thread } from './src/supabase';
-import { domainOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { domainOf, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
 import { SourceBubbles, SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, RoundButton, SendButton } from './src/BarButtons';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
@@ -35,7 +35,7 @@ import { ImageCard, ImagePendingCard } from './src/ImageCard';
 import { ImageEditor } from './src/editor/ImageEditor';
 import { ImageApiError, generateImage, type ZenImage } from './src/imageapi';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fetchMe, type Session } from './src/api';
+import { ApiError, createChat, deleteChat, fetchMe, getChat, listChats, renameChat, type Session } from './src/api';
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
 
@@ -125,6 +125,30 @@ const PREVIEW_DEMO: ChatMessage = {
   thoughts: ['Searching for the France president', 'Reading Wikipedia and news pages', 'Writing the answer'],
   readCount: 2,
   thoughtSeconds: 6,
+};
+
+/** Saved chats for the screenshot build only (preview session, no server). */
+const PREVIEW_CHATS: Chat[] = [
+  { id: 'preview-france', title: 'France president', createdAt: '2026-12-14T10:00:00.000Z', updatedAt: '2026-12-14T10:02:00.000Z', archived: false },
+  { id: 'preview-nvidia', title: 'Who is the CEO of NVIDIA?', createdAt: '2026-12-13T09:30:00.000Z', updatedAt: '2026-12-13T09:32:00.000Z', archived: false },
+  { id: 'preview-page', title: 'Build a landing page', createdAt: '2026-12-12T18:10:00.000Z', updatedAt: '2026-12-12T18:12:00.000Z', archived: false },
+];
+const PREVIEW_THREADS: Record<string, { question: string; answer: ChatMessage }> = {
+  'preview-france': { question: 'Who is the president of France?', answer: PREVIEW_DEMO },
+  'preview-nvidia': {
+    question: 'Who is the CEO of NVIDIA?',
+    answer: {
+      id: 'preview-nvidia-a', role: 'assistant', text: 'Jensen Huang is the founder and CEO of NVIDIA. He has led the company since 1993.', sources: [], steps: [],
+      thoughts: ['Searching for the NVIDIA CEO', 'Reading the NVIDIA leadership page'], readCount: 2, thoughtSeconds: 4,
+    },
+  },
+  'preview-page': {
+    question: 'Build a landing page for a coffee shop',
+    answer: {
+      id: 'preview-page-a', role: 'assistant', text: 'Here is a one-page site for the coffee shop, ready to preview.', sources: [], steps: [],
+      thoughts: ['Planning the sections', 'Writing the page'], readCount: 1, thoughtSeconds: 5,
+    },
+  },
 };
 
 function greeting(name: string) {
@@ -237,8 +261,10 @@ function ZenApp({ session }: { session: Session }) {
   }, [session.token]);
   const avatarUrl: string | undefined = localAvatar || session.user.avatarUrl;
 
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, setThreads] = useState<Chat[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const currentIdRef = useRef<string | null>(null);
+  useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
@@ -327,12 +353,90 @@ function ZenApp({ session }: { session: Session }) {
   // left edge of the bar (20 pt), in line with the "+" below it.
   const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: 'clamp' });
 
+  /** The chat list: the phone copy first (works offline), then the account's list from the server. */
   const loadThreads = useCallback(async () => {
-    const { data, error } = await supabase.from('threads').select('id,title,updated_at,is_pinned')
-      .order('is_pinned', { ascending: false }).order('updated_at', { ascending: false });
-    if (!error && data) setThreads(data as Thread[]);
-  }, []);
+    if (PREVIEW_MODE) { setThreads(PREVIEW_CHATS); return; }
+    const uid = session.user.id;
+    try {
+      const cached = await mutateCache(uid, c => c.chats.slice());
+      setThreads(cached);
+    } catch { /* no local copy yet */ }
+    if (!session.token) return;
+    try {
+      const { chats: server } = await listChats(session.token);
+      const merged = await mutateCache(uid, c => {
+        const pendingIds = new Set(c.chats.filter(t => t.pending || t.id.startsWith('local-') || c.outbox.some(o => o.chatId === t.id)).map(t => t.id));
+        const localPending = c.chats.filter(t => pendingIds.has(t.id));
+        const serverIds = new Set(server.map(s => s.id));
+        const nextList: Chat[] = [
+          ...server.map(s => ({ ...s, pending: pendingIds.has(s.id) })),
+          ...localPending.filter(t => !serverIds.has(t.id)),
+        ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        for (const s of server) if (!c.messages[s.id]) c.messages[s.id] = [];
+        c.chats = nextList;
+        return nextList.slice();
+      });
+      setThreads(merged);
+    } catch { /* offline or server down: the local list stays */ }
+  }, [session.token, session.user.id]);
+
+  /** Send the retry queue, then reload the list. A local chat that gets its server id keeps the screen on it. */
+  const syncPending = useCallback(async () => {
+    if (PREVIEW_MODE || !session.token) return;
+    try {
+      const res = await flushOutbox(session.user.id, session.token);
+      if (res.changed) {
+        const mapped = currentIdRef.current ? res.remapped[currentIdRef.current] : undefined;
+        if (mapped) setCurrentId(mapped);
+        await loadThreads();
+      }
+    } catch { /* still offline: the next retry picks it up */ }
+  }, [loadThreads, session.token, session.user.id]);
+
   useEffect(() => { loadThreads(); }, [loadThreads]);
+  useEffect(() => { void syncPending(); }, [syncPending]);
+  // While anything is "not saved yet", try again every 10 seconds.
+  useEffect(() => {
+    if (!threads.some(t => t.pending)) return;
+    const timer = setInterval(() => { void syncPending(); }, 10_000);
+    return () => clearInterval(timer);
+  }, [threads, syncPending]);
+
+  /** The chat for a new turn: reuses the open chat, or makes a local chat and creates it on the server when it can be reached. */
+  const ensureChatForSend = useCallback(async (text: string, userStored: StoredMessage): Promise<string | null> => {
+    const uid = session.user.id;
+    const token = session.token;
+    let chatId = currentId;
+    if (!chatId) {
+      const localId = `local-${newId()}`;
+      const now = new Date().toISOString();
+      const localChat: Chat = { id: localId, title: titleFromText(text), createdAt: now, updatedAt: now, archived: false, pending: true };
+      chatId = localId;
+      setCurrentId(localId);
+      await mutateCache(uid, c => {
+        c.chats = [localChat, ...c.chats.filter(t => t.id !== localId)];
+        c.messages[localId] = [userStored];
+        queueMessageInCache(c, localId, userStored);
+      });
+      setThreads(list => [localChat, ...list.filter(t => t.id !== localId)]);
+      if (token) {
+        try {
+          const { chat } = await createChat(token, localChat.title);
+          await mutateCache(uid, c => remapChatInCache(c, localId, chat));
+          chatId = chat.id;
+          setCurrentId(chat.id);
+        } catch { /* stays local and pending; the retry queue saves it later */ }
+      }
+      return chatId;
+    }
+    await mutateCache(uid, c => {
+      queueMessageInCache(c, chatId!, userStored);
+      const row = c.chats.find(t => t.id === chatId);
+      if (row) row.pending = true;
+    });
+    setThreads(list => list.map(t => (t.id === chatId ? { ...t, pending: true } : t)));
+    return chatId;
+  }, [currentId, session.token, session.user.id]);
 
   // ---- Swipeable sidebar (only the chat slides right, the drawer sits still) ----
   const drawerW = Math.round(Math.min(screenW * 0.82, 360));
@@ -406,13 +510,41 @@ function ZenApp({ session }: { session: Session }) {
     stopStream(); stopSpeaking();
     setDrawer(false);
     if (id === currentId) return;
-    setCurrentId(id); setMessages([]); setDraft(''); setStatus(''); setLoadingThread(true);
-    const { data, error } = await supabase.from('messages').select('message_id,role,parts').eq('thread_id', id).order('created_at');
-    setLoadingThread(false);
-    if (error) { Alert.alert('Couldn’t open chat', error.message); return; }
-    setMessages((data || []).map((r: any) => fromParts(r.message_id, r.role, r.parts)));
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
-  }, [currentId, setDrawer, stopStream, stopSpeaking]);
+    const uid = session.user.id;
+    const token = session.token;
+    setCurrentId(id); setMessages([]); setDraft(''); setStatus('');
+    if (PREVIEW_MODE) {
+      const row = PREVIEW_THREADS[id];
+      setMessages(row ? [{ id: `${id}-q`, role: 'user', text: row.question, sources: [], steps: [] }, row.answer] : []);
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+      return;
+    }
+    setLoadingThread(true);
+    // The phone copy shows at once, so an old chat opens offline too.
+    const cached = await mutateCache(uid, c => (c.messages[id] || []).slice());
+    if (cached.length) setMessages(cached.map(messageFromStored));
+    try {
+      if (id.startsWith('local-') || !token) return;
+      const res = await getChat(token, id);
+      await mutateCache(uid, c => {
+        const existing = c.chats.find(t => t.id === id);
+        const pending = Boolean(existing && existing.pending && c.outbox.some(o => o.chatId === id));
+        if (existing) Object.assign(existing, res.chat, { pending });
+        else c.chats.unshift({ ...res.chat, pending });
+        c.messages[id] = res.messages;
+      });
+      if (currentIdRef.current !== id) return;
+      setMessages(res.messages.map(messageFromStored));
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: false }), 60);
+    } catch (err) {
+      if (!cached.length && currentIdRef.current === id && err instanceof ApiError && err.status === 404) {
+        Alert.alert('Couldn’t open chat', 'This chat is no longer on the server.');
+      }
+      // Offline or server down: the phone copy stays on screen.
+    } finally {
+      setLoadingThread(false);
+    }
+  }, [currentId, session.token, session.user.id, setDrawer, stopStream, stopSpeaking]);
 
   const newChat = useCallback(() => {
     tap(); stopStream(); stopSpeaking();
@@ -421,34 +553,88 @@ function ZenApp({ session }: { session: Session }) {
     setTimeout(() => inputRef.current?.focus(), 300);
   }, [setDrawer, stopStream, stopSpeaking]);
 
-  const threadActions = useCallback((t: Thread) => {
+  const renameThread = useCallback((t: Chat) => {
+    const apply = async (value: string) => {
+      const title = value.trim().slice(0, 80);
+      if (!title) return;
+      const uid = session.user.id;
+      const localOnly = t.id.startsWith('local-') || !session.token;
+      if (!localOnly) {
+        try {
+          const res = await renameChat(session.token!, t.id, title);
+          await mutateCache(uid, c => {
+            const row = c.chats.find(x => x.id === t.id);
+            if (row) { row.title = res.chat.title || title; row.updatedAt = res.chat.updatedAt || new Date().toISOString(); }
+          });
+          loadThreads();
+          return;
+        } catch (err) {
+          Alert.alert('Couldn’t rename chat', err instanceof Error ? err.message : 'Try again.');
+          return;
+        }
+      }
+      await mutateCache(uid, c => {
+        const row = c.chats.find(x => x.id === t.id);
+        if (row) { row.title = title; row.updatedAt = new Date().toISOString(); }
+      });
+      loadThreads();
+    };
+    if (Platform.OS !== 'ios' || typeof Alert.prompt !== 'function') {
+      Alert.alert('Rename chat', 'Renaming a chat is available on iPhone.');
+      return;
+    }
+    Alert.prompt('Rename chat', undefined, (value: string) => { void apply(value || ''); }, undefined, t.title || '');
+  }, [loadThreads, session.token, session.user.id]);
+
+  const threadActions = useCallback((t: Chat) => {
     tap();
     Alert.alert(t.title || 'Chat', undefined, [
-      { text: t.is_pinned ? 'Unpin' : 'Pin', onPress: async () => { await supabase.from('threads').update({ is_pinned: !t.is_pinned }).eq('id', t.id); loadThreads(); } },
+      { text: 'Rename', onPress: () => renameThread(t) },
       { text: 'Delete', style: 'destructive', onPress: () => Alert.alert('Delete chat?', `“${t.title}” will be deleted everywhere you use Zen.`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: async () => {
-          const { error } = await supabase.from('threads').delete().eq('id', t.id);
-          if (error) { Alert.alert('Couldn’t delete chat', error.message); return; }
+          const uid = session.user.id;
+          const dropLocal = () => mutateCache(uid, c => {
+            c.chats = c.chats.filter(x => x.id !== t.id);
+            delete c.messages[t.id];
+            c.outbox = c.outbox.filter(o => o.chatId !== t.id);
+          });
+          if (t.id.startsWith('local-') || !session.token) {
+            await dropLocal();
+          } else {
+            try {
+              await deleteChat(session.token, t.id);
+            } catch (err) {
+              if (!(err instanceof ApiError && err.status === 404)) {
+                Alert.alert('Couldn’t delete chat', err instanceof Error ? err.message : 'Try again.');
+                return;
+              }
+            }
+            await dropLocal();
+          }
           if (t.id === currentId) newChat();
           loadThreads();
         } },
       ]) },
       { text: 'Cancel', style: 'cancel' },
     ]);
-  }, [currentId, loadThreads, newChat]);
+  }, [currentId, loadThreads, newChat, renameThread, session.token, session.user.id]);
 
   /** Ask the image route for a picture and show it as a card in the chat. */
   const sendImage = useCallback(async (prompt: string) => {
+    const uid = session.user.id;
+    const token = session.token;
     const userMsg: ChatMessage = { id: newId(), role: 'user', text: prompt, sources: [], steps: [] };
     const cardId = newId();
+    const userStored = storedFromMessage(userMsg);
     setMessages(list => [...list.filter(m => !(m.role === 'assistant' && m.error)), userMsg,
       { id: cardId, role: 'assistant', text: '', sources: [], steps: [], pendingImage: prompt }]);
     setBusy(true);
     setStatus('Painting');
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
+    const chatId = PREVIEW_MODE ? currentId : await ensureChatForSend(prompt, userStored);
+    let finalAssistant: ChatMessage | null = null;
     try {
-      const token = session.token;
       if (!token) throw new Error('Please sign in again.');
       let made: ZenImage | null = null;
       for (let attempt = 0; attempt < 4 && !made; attempt++) {
@@ -465,6 +651,7 @@ function ZenApp({ session }: { session: Session }) {
       }
       if (!made) throw new Error('Zen could not make a picture now. Try again in a minute.');
       const picture = made;
+      finalAssistant = { id: cardId, role: 'assistant', text: '', sources: [], steps: [], image: picture };
       setMessages(list => list.map(m => (m.id === cardId ? { ...m, pendingImage: undefined, image: picture } : m)));
       setStatus('');
     } catch (err) {
@@ -475,8 +662,24 @@ function ZenApp({ session }: { session: Session }) {
     } finally {
       setBusy(false);
       setStatus('');
+      if (!PREVIEW_MODE && chatId && finalAssistant) {
+        const assistantStored = storedFromMessage(finalAssistant);
+        await mutateCache(uid, c => {
+          const list = c.messages[chatId] || (c.messages[chatId] = []);
+          const upsert = (msg: StoredMessage) => {
+            const i = list.findIndex(x => x.id === msg.id);
+            if (i >= 0) list[i] = msg; else list.push(msg);
+          };
+          upsert(userStored);
+          upsert(assistantStored);
+          queueMessageInCache(c, chatId, userStored);
+          queueMessageInCache(c, chatId, assistantStored);
+        });
+      }
+      loadThreads();
+      if (!PREVIEW_MODE && token && chatId) void syncPending();
     }
-  }, [session.token]);
+  }, [currentId, ensureChatForSend, loadThreads, session.token, session.user.id, syncPending]);
 
   const send = useCallback(async (override?: string, retry = false) => {
     const text = (override ?? draft).trim();
@@ -488,42 +691,55 @@ function ZenApp({ session }: { session: Session }) {
       await sendImage(text);
       return;
     }
+    const uid = session.user.id;
+    const token = session.token;
     const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
     const assistantId = newId();
     // A retry keeps the user turn that is already on screen, and drops the
     // failed answer, so the list never shows the same question twice.
     const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
     const history = retry ? cleaned : [...cleaned, userMsg];
-    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [], thoughts: [], thoughtSeconds: undefined }]);
+    const answerMsg: ChatMessage = { id: assistantId, role: 'assistant', text: '', sources: [], steps: [], thoughts: [], thoughtSeconds: undefined };
+    setMessages([...history, answerMsg]);
     setBusy(true); setStatus(mode === 'thinking' ? 'Thinking' : 'Working');
     const startedAt = Date.now();
     let seconds: number | undefined;
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
 
-    const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => m.id === assistantId ? fn(m) : m));
+    // The typed text goes into the phone cache before anything touches the network.
+    const userStored = storedFromMessage(userMsg);
+    const chatId = PREVIEW_MODE ? currentId : await ensureChatForSend(text, userStored);
+    const saveChatId = chatId && !chatId.startsWith('local-') ? chatId : undefined;
+
+    let assistant: ChatMessage = answerMsg;
+    const patch = (fn: (m: ChatMessage) => ChatMessage) => {
+      assistant = fn(assistant);
+      const snapshot = assistant;
+      setMessages(list => list.map(m => (m.id === assistantId ? snapshot : m)));
+    };
     let pending = '';
+    let answer = '';
+    let savedOnServer: boolean | undefined;
     const flush = () => { if (pending) { const chunk = pending; pending = ''; patch(m => ({ ...m, text: m.text + chunk })); } };
     const timer = setInterval(flush, 60);
     const controller = new AbortController();
     abortRef.current = controller;
-    let threadId = currentId;
+    let failed = false;
     try {
-      if (!threadId) {
-        // The chat still answers when the chat list cannot save the thread.
-        const { data } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
-        if (data?.id) { threadId = data.id as string; setCurrentId(threadId); }
-      }
-      const token = session.token;
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
-        token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        chatId: saveChatId,
+        userMessageId: saveChatId ? userMsg.id : undefined,
+        assistantMessageId: saveChatId ? assistantId : undefined,
+        onSaved: saved => { savedOnServer = saved; },
         onText: d => {
           if (!d) return;
           if (seconds === undefined) {
             seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
             patch(m => ({ ...m, thoughtSeconds: seconds }));
           }
-          pending += d; setStatus('');
+          answer += d; pending += d; setStatus('');
         },
         onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
         onStatus: text => { setStatus(text); patch(m => ({ ...m, searchNote: text })); },
@@ -542,18 +758,47 @@ function ZenApp({ session }: { session: Session }) {
     } catch (err: any) {
       flush();
       if (!controller.signal.aborted && err?.name !== 'AbortError') {
+        failed = true;
         patch(m => ({ ...m, error: true, text: m.text || (err instanceof Error ? err.message : 'Something went wrong. Please try again.') }));
       }
     } finally {
       clearInterval(timer);
       flush();
+      const aborted = controller.signal.aborted;
+      const finalAssistant = assistant;
       setMessages(list => list.filter(m => !(m.id === assistantId && !m.text.trim())));
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false); setStatus('');
+      // Keep the phone copy current, and queue whatever the server did not save for a retry.
+      if (!PREVIEW_MODE && uid && chatId) {
+        const assistantOk = !failed && !aborted && Boolean(finalAssistant.text.trim());
+        const assistantStored = assistantOk ? storedFromMessage({ ...finalAssistant, error: undefined }) : null;
+        const savedOk = savedOnServer === true && !failed && !aborted;
+        await mutateCache(uid, c => {
+          const list = (c.messages[chatId] || (c.messages[chatId] = [])).filter(x => !(x.role === 'assistant' && x.meta?.error));
+          c.messages[chatId] = list;
+          const upsert = (msg: StoredMessage) => {
+            const i = list.findIndex(x => x.id === msg.id);
+            if (i >= 0) list[i] = msg; else list.push(msg);
+          };
+          if (!retry) upsert(userStored);
+          if (assistantStored) upsert(assistantStored);
+          const row = c.chats.find(t => t.id === chatId);
+          if (savedOk) {
+            c.outbox = c.outbox.filter(o => !(o.chatId === chatId && (o.message.id === userMsg.id || o.message.id === assistantId)));
+            if (row && !chatId.startsWith('local-') && !c.outbox.some(o => o.chatId === chatId)) row.pending = false;
+          } else {
+            if (!retry) queueMessageInCache(c, chatId, userStored);
+            if (assistantStored) queueMessageInCache(c, chatId, assistantStored);
+            if (row) row.pending = true;
+          }
+        });
+      }
       loadThreads();
+      if (!PREVIEW_MODE && session.token && uid && chatId) void syncPending();
       setTimeout(loadThreads, 2500);
     }
-  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage]);
+  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage, ensureChatForSend, syncPending]);
 
   const speak = useCallback((m: ChatMessage) => {
     tap();
@@ -568,25 +813,36 @@ function ZenApp({ session }: { session: Session }) {
   const askVoice = useCallback(async (text: string): Promise<string> => {
     const question = text.trim();
     if (!question) return '';
+    const uid = session.user.id;
+    const token = session.token;
     const userMsg: ChatMessage = { id: newId(), role: 'user', text: question, sources: [], steps: [] };
     const assistantId = newId();
     const history = [...messages.filter(m => !(m.role === 'assistant' && m.error)), userMsg];
-    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
+    const answerMsg: ChatMessage = { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] };
+    setMessages([...history, answerMsg]);
     setBusy(true);
-    const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => (m.id === assistantId ? fn(m) : m)));
+    let assistant: ChatMessage = answerMsg;
+    const patch = (fn: (m: ChatMessage) => ChatMessage) => {
+      assistant = fn(assistant);
+      const snapshot = assistant;
+      setMessages(list => list.map(m => (m.id === assistantId ? snapshot : m)));
+    };
     let answer = '';
+    let savedOnServer: boolean | undefined;
     const controller = new AbortController();
     abortRef.current = controller;
-    let threadId = currentId;
+    let failed = false;
+    const userStored = storedFromMessage(userMsg);
+    const chatId = PREVIEW_MODE ? currentId : await ensureChatForSend(question, userStored);
+    const saveChatId = chatId && !chatId.startsWith('local-') ? chatId : undefined;
     try {
-      if (!threadId) {
-        const { data } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
-        if (data?.id) { threadId = data.id as string; setCurrentId(threadId); }
-      }
-      const token = session.token;
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
-        token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        chatId: saveChatId,
+        userMessageId: saveChatId ? userMsg.id : undefined,
+        assistantMessageId: saveChatId ? assistantId : undefined,
+        onSaved: saved => { savedOnServer = saved; },
         onText: d => { answer += d; patch(m => ({ ...m, text: answer })); },
         onSource: src => patch(m => (m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] })),
         onStatus: t => patch(m => ({ ...m, searchNote: t })),
@@ -602,14 +858,42 @@ function ZenApp({ session }: { session: Session }) {
       return answer.trim() || 'Zen did not answer. Try again.';
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+      failed = true;
       patch(m => ({ ...m, error: true, text: m.text || message }));
       return message;
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);
+      const aborted = controller.signal.aborted;
+      const finalAssistant = assistant;
+      if (!PREVIEW_MODE && uid && chatId) {
+        const assistantOk = !failed && !aborted && Boolean(finalAssistant.text.trim());
+        const assistantStored = assistantOk ? storedFromMessage({ ...finalAssistant, error: undefined }) : null;
+        const savedOk = savedOnServer === true && !failed && !aborted;
+        await mutateCache(uid, c => {
+          const list = (c.messages[chatId] || (c.messages[chatId] = [])).filter(x => !(x.role === 'assistant' && x.meta?.error));
+          c.messages[chatId] = list;
+          const upsert = (msg: StoredMessage) => {
+            const i = list.findIndex(x => x.id === msg.id);
+            if (i >= 0) list[i] = msg; else list.push(msg);
+          };
+          upsert(userStored);
+          if (assistantStored) upsert(assistantStored);
+          const row = c.chats.find(t => t.id === chatId);
+          if (savedOk) {
+            c.outbox = c.outbox.filter(o => !(o.chatId === chatId && (o.message.id === userMsg.id || o.message.id === assistantId)));
+            if (row && !chatId.startsWith('local-') && !c.outbox.some(o => o.chatId === chatId)) row.pending = false;
+          } else {
+            queueMessageInCache(c, chatId, userStored);
+            if (assistantStored) queueMessageInCache(c, chatId, assistantStored);
+            if (row) row.pending = true;
+          }
+        });
+      }
       loadThreads();
+      if (!PREVIEW_MODE && token && uid && chatId) void syncPending();
     }
-  }, [currentId, messages, mode, session.user.id, session.token, loadThreads]);
+  }, [currentId, messages, mode, session.user.id, session.token, loadThreads, ensureChatForSend, syncPending]);
 
   const openVoice = useCallback(() => {
     tap();
@@ -759,8 +1043,10 @@ function ZenApp({ session }: { session: Session }) {
           ListEmptyComponent={<Text style={styles.drawerEmpty}>{search ? 'No chats match your search.' : 'Your chats will appear here.'}</Text>}
           renderItem={({ item }) => (
             <Pressable onPress={() => openThread(item.id)} onLongPress={() => threadActions(item)} delayLongPress={350} style={({ pressed }) => [styles.chatRow, item.id === currentId && styles.chatRowActive, pressed && styles.chatRowPressed]}>
-              {item.is_pinned ? <Icon name="pin.fill" glyph="📌" size={14} color="#A1A1AA" /> : null}
-              <Text style={[styles.chatRowText, { color: c.text }]} numberOfLines={1}>{item.title || 'New chat'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.chatRowText, { color: c.text }]} numberOfLines={1}>{item.title || 'New chat'}</Text>
+                {item.pending ? <Text style={styles.chatPending}>Not saved yet</Text> : null}
+              </View>
             </Pressable>
           )}
         />
@@ -1055,7 +1341,8 @@ const styles = StyleSheet.create({
   drawerSection: { color: '#71717A', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 4, paddingHorizontal: 12 },
   drawerList: { paddingBottom: 20 },
   drawerEmpty: { color: '#71717A', fontSize: 15, paddingHorizontal: 12, paddingTop: 10 },
-  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 12, borderRadius: 14 },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14 },
+  chatPending: { color: '#8E8E93', fontSize: 11, marginTop: 2 },
   chatRowActive: { backgroundColor: '#1C1C1F' },
   chatRowPressed: { backgroundColor: '#232326' },
   chatRowText: { flex: 1, color: '#E4E4E7', fontSize: 16 },
