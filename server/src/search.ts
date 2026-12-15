@@ -417,7 +417,7 @@ async function wikipediaPages(question: string, doFetch: typeof fetch): Promise<
 }
 
 /** Keeps the part of the page text around the words that matter. */
-function textAround(html: string, terms: string[], max = 1500): string {
+function textAround(html: string, terms: string[], max = 2200): string {
   const clean = decodeHtml(
     html
       .replace(/<(script|style|noscript|svg|header|footer|nav|aside|form)[\s\S]*?<\/\1>/gi, ' ')
@@ -506,10 +506,12 @@ export async function gnxSearch(
 export async function freeSearch(question: string, doFetch: typeof fetch = fetch): Promise<FoundPage[]> {
   const cleaned = cleanQuery(question);
   const queries = cleaned.toLowerCase() !== question.trim().replace(/[?!.]+$/g, '').toLowerCase() ? [cleaned, question.trim()] : [cleaned];
+  // For results, races and elections, also ask the news for the results page.
+  const newsQueries = [...queries, ...(/\b(won|win|wins|winner|last|latest|score|results|election|race|champion)\b/i.test(question) ? [`${cleaned} results`] : [])];
   const [wiki, ...rest] = await Promise.all([
     wikipediaPages(cleaned, doFetch).catch(() => [] as FoundPage[]),
-    ...queries.flatMap(q => [
-      duckDuckGoPages(q, doFetch).catch(() => [] as FoundPage[]),
+    ...queries.flatMap(q => [duckDuckGoPages(q, doFetch).catch(() => [] as FoundPage[])]),
+    ...newsQueries.flatMap(q => [
       bingNewsPages(q, doFetch).catch(() => [] as FoundPage[]),
       googleNewsPages(q, doFetch).catch(() => [] as FoundPage[]),
     ]),
@@ -570,7 +572,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   const texts = await Promise.all(toRead.map(async page => {
     if (page.text && page.text.length >= 160) return page.text;
     if (/^news\.google\.com$/i.test(siteOf(page.url))) return '';
-    const read = await readPage(page.url, terms, doFetch).catch(() => '');
+    const read = await readPage(page.url, terms, doFetch, 6500).catch(() => '');
     return read;
   }));
   const byUrl = new Map<string, string>();
@@ -583,9 +585,10 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
       byUrl.set(part.url, part.text);
     }
   }
-  const filled: FoundPage[] = ranked.map(page => {
+  const filled: FoundPage[] = ranked.map((page, index) => {
     const text = byUrl.get(page.url);
-    const body = text ? text.slice(0, 1900) : (page.snippet || page.text || page.title);
+    const limit = index < 2 ? 2800 : 1500;
+    const body = text ? text.slice(0, limit) : (page.snippet || page.text || page.title);
     return { ...page, text: body };
   });
   for (const page of filled) {
@@ -603,6 +606,7 @@ export function searchInstruction(question: string, result: SearchResult): strin
     `Live web pages for the question "${question}" are below.`,
     'Answer from these pages. Give the answer directly in the first sentence.',
     'When the question asks about the last, latest or today, answer about the most recent event or date the pages name, not an older one.',
+    'A season review or results page lists events in order: read to its end, or use the page title, before you give the latest winner.',
     'If the pages do not contain the answer, use your own knowledge and say plainly that the answer comes from your own knowledge, not from the pages.',
     'Never reply that you could not find the answer. Never leave the answer empty.',
     'Name the source you used in a short phrase in brackets, like (formula1.com). Do not list links; the app shows them.',
