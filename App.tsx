@@ -13,10 +13,14 @@ import * as SplashScreen from 'expo-splash-screen';
 import { BlurView } from 'expo-blur';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassCircleButton, type ChatMode } from './NativeControls';
-import { GlassOrb, WinterSendOrb, WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
+import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
 import { supabase, type Thread } from './src/supabase';
-import { domainOf, faviconOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { domainOf, fromParts, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { SourceBubbles, SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
+import { BareButton, RoundButton, SendButton } from './src/BarButtons';
+import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
+import { VoiceMode } from './src/VoiceMode';
 import { Markdown } from './src/Markdown';
 import { AuthScreen } from './src/AuthScreen';
 import { AuthProvider, useAuth } from './src/auth';
@@ -205,6 +209,10 @@ function ZenApp({ session }: { session: Session }) {
   const [sourcesFor, setSourcesFor] = useState<Source[] | null>(null);
   /** The picture that the editor is open on. */
   const [editing, setEditing] = useState<ZenImage | null>(null);
+  /** Voice mode: talk to Zen and hear the answer. */
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  /** The HTML page that is open in the viewer. */
+  const [viewing, setViewing] = useState<{ id: string; file: HtmlFile } | null>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -254,7 +262,7 @@ function ZenApp({ session }: { session: Session }) {
   useEffect(() => {
     if (tall) setWinterMounted(true);
     const anim = Animated.timing(winterFade, {
-      toValue: tall ? 1 : 0,
+      toValue: tall ? 0.4 : 0,
       duration: tall ? 260 : 200,
       easing: Easing.out(Easing.quad),
       useNativeDriver: true,
@@ -407,7 +415,9 @@ function ZenApp({ session }: { session: Session }) {
       setMessages(list => list.map(m => (m.id === cardId ? { ...m, pendingImage: undefined, image: picture } : m)));
       setStatus('');
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Zen could not make a picture.';
+      const message = err instanceof ImageApiError && err.code === 'image_offline'
+        ? 'GNX Image is still learning this one'
+        : err instanceof Error ? err.message : 'Zen could not make a picture.';
       setMessages(list => list.map(m => (m.id === cardId ? { ...m, pendingImage: undefined, error: true, text: message } : m)));
     } finally {
       setBusy(false);
@@ -454,6 +464,9 @@ function ZenApp({ session }: { session: Session }) {
         token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
         onText: d => { pending += d; setStatus(''); },
         onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
+        onStatus: text => { setStatus(text); patch(m => ({ ...m, searchNote: text })); },
+        onSources: items => patch(m => ({ ...m, sources: items })),
+        onFile: file => patch(m => ({ ...m, html: file })),
         onStep: step => {
           setStatus(step.kind === 'search' ? `Searching “${step.query || 'the web'}”` : `Reading ${domainOf(step.url || '')}`);
           patch(m => ({ ...m, steps: [...m.steps.filter(x => x.id !== step.id), step] }));
@@ -485,6 +498,56 @@ function ZenApp({ session }: { session: Session }) {
     setSpeakingId(m.id);
     Speech.speak(clean, { rate: 1.0, onDone: () => setSpeakingId(null), onStopped: () => setSpeakingId(null), onError: () => setSpeakingId(null) });
   }, [speakingId, stopSpeaking]);
+
+  /** One spoken question: sent like a typed one, then the answer text comes back to voice mode. */
+  const askVoice = useCallback(async (text: string): Promise<string> => {
+    const question = text.trim();
+    if (!question) return '';
+    const userMsg: ChatMessage = { id: newId(), role: 'user', text: question, sources: [], steps: [] };
+    const assistantId = newId();
+    const history = [...messages.filter(m => !(m.role === 'assistant' && m.error)), userMsg];
+    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
+    setBusy(true);
+    const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => (m.id === assistantId ? fn(m) : m)));
+    let answer = '';
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let threadId = currentId;
+    try {
+      if (!threadId) {
+        const { data } = await supabase.from('threads').insert({ user_id: session.user.id }).select('id').single();
+        if (data?.id) { threadId = data.id as string; setCurrentId(threadId); }
+      }
+      const token = session.token;
+      if (!token) throw new Error('Please sign in again.');
+      await streamChat({
+        token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        onText: d => { answer += d; patch(m => ({ ...m, text: answer })); },
+        onSource: src => patch(m => (m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] })),
+        onStatus: t => patch(m => ({ ...m, searchNote: t })),
+        onSources: items => patch(m => ({ ...m, sources: items })),
+        onFile: file => patch(m => ({ ...m, html: file })),
+        onStep: () => undefined,
+        onUpgrade: () => undefined,
+      });
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 80);
+      return answer.trim() || 'Zen did not answer. Try again.';
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+      patch(m => ({ ...m, error: true, text: m.text || message }));
+      return message;
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(false);
+      loadThreads();
+    }
+  }, [currentId, messages, mode, session.user.id, session.token, loadThreads]);
+
+  const openVoice = useCallback(() => {
+    tap();
+    stopSpeaking();
+    setVoiceOpen(true);
+  }, [stopSpeaking]);
 
   /** Send the last question again after a failure. */
   const retryLast = useCallback(() => {
@@ -549,11 +612,13 @@ function ZenApp({ session }: { session: Session }) {
     }
     return (
       <View style={styles.assistantBlock}>
+        {item.searchNote && (streaming || !item.text) ? (
+          <Text style={styles.searchNote}>{item.searchNote}</Text>
+        ) : null}
+        {item.sources.length ? <SourceBubbles items={item.sources} /> : null}
         <Markdown text={item.text} color="#F4F4F5" />
-        {item.upgrade ? (
-          <Pressable style={styles.upgradeBtn} onPress={() => Linking.openURL(`${API_BASE}/settings`).catch(() => undefined)}>
-            <Text style={styles.upgradeText}>Upgrade</Text>
-          </Pressable>
+        {item.html ? (
+          <HtmlCard file={item.html} token={session.token} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
         ) : null}
         {!streaming && !item.error ? (
           <View style={styles.actions}>
@@ -567,12 +632,7 @@ function ZenApp({ session }: { session: Session }) {
               <Icon name="square.and.arrow.up" glyph="⇪" size={17} color="#A1A1AA" />
             </Pressable>
             {item.sources.length ? (
-              <Pressable style={styles.sourcesPill} onPress={() => { tap(); setSourcesFor(item.sources); }} accessibilityLabel="Sources">
-                <View style={{ flexDirection: 'row' }}>
-                  {item.sources.slice(0, 3).map((s, i) => <Image key={s.url} source={{ uri: faviconOf(s.url) }} style={[styles.favStack, { marginLeft: i ? -6 : 0 }]} />)}
-                </View>
-                <Text style={styles.sourcesText}>Sources</Text>
-              </Pressable>
+              <SourcesPill items={item.sources} onPress={() => { tap(); setSourcesFor(item.sources); }} />
             ) : null}
           </View>
         ) : null}
@@ -696,28 +756,28 @@ function ZenApp({ session }: { session: Session }) {
                         const next = Math.round(e.nativeEvent.layout.width);
                         if (next > 0 && next !== barWidth) setBarWidth(next);
                       }}
-                      style={[styles.bar, styles.barGlass, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
+                      style={[styles.bar, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
                     >
                       {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
                         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
-                          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.86)' }]} />
+                          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.42)' }]} />
                           <WinterSurface
                             width={barWidth}
                             height={grownBar}
                             radius={30}
                             spin={winterSpin}
                             reduce={reduceMotion}
-                            base="rgba(8,14,22,0.86)"
+                            base="rgba(8,14,22,0.42)"
                           />
                         </Animated.View>
                       ) : null}
                       <View style={styles.barRow}>
                         <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                          <GlassCircle size={44} label="Mode" onPress={cycleMode}>
-                            <PlusGlyph size={22} />
-                          </GlassCircle>
+                          <RoundButton size={40} label="Mode" onPress={cycleMode}>
+                            <PlusGlyph size={20} />
+                          </RoundButton>
                         </Animated.View>
                         <TextInput
                           ref={inputRef}
@@ -726,8 +786,9 @@ function ZenApp({ session }: { session: Session }) {
                           onFocus={() => { setFocused(true); grow(1); }}
                           onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
                           placeholder={mode === 'image' ? 'Describe a picture' : 'Ask Zen'}
-                          placeholderTextColor={tall ? 'rgba(233,244,255,0.82)' : c.sub}
-                          selectionColor="#29D9FF"
+                          placeholderTextColor={tall ? 'rgba(244,244,245,0.6)' : c.sub}
+                          selectionColor="#0DB14B"
+                          cursorColor="#0DB14B"
                           multiline
                           maxLength={20000}
                           style={[styles.input, {
@@ -741,21 +802,21 @@ function ZenApp({ session }: { session: Session }) {
                           testID="message-input"
                         />
                         <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
-                          <GlassCircle size={44} label="Voice input" onPress={() => inputRef.current?.focus()}>
-                            <MicGlyph size={22} />
-                          </GlassCircle>
-                          <WinterSendOrb size={44} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                          <RoundButton size={40} label="Voice input" onPress={() => inputRef.current?.focus()}>
+                            <MicGlyph size={19} />
+                          </RoundButton>
+                          <SendButton size={40} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
                       <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                        <GlassOrb size={46} label="Mode" spin={winterSpin} onPress={cycleMode}>
+                        <BareButton size={44} label="Mode" onPress={cycleMode}>
                           <PlusGlyph size={22} />
-                        </GlassOrb>
+                        </BareButton>
                         <View style={{ flex: 1 }} />
-                        <GlassOrb size={46} label="Voice input" spin={winterSpin} onPress={() => inputRef.current?.focus()}>
-                          <MicGlyph size={22} />
-                        </GlassOrb>
-                        <WinterSendOrb size={46} busy={busy} isDisabled={!draft.trim()} onPress={() => send()} onStop={stopStream} />
+                        <BareButton size={44} label="Voice input" onPress={openVoice}>
+                          <MicGlyph size={21} />
+                        </BareButton>
+                        <SendButton size={44} tall hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); }} onStop={stopStream} />
                       </Animated.View>
                     </Animated.View>
                   </View>
@@ -778,16 +839,7 @@ function ZenApp({ session }: { session: Session }) {
             <Pressable onPress={() => setSourcesFor(null)} hitSlop={10} accessibilityLabel="Close"><Icon name="xmark.circle.fill" glyph="✕" size={26} color="#5A5A60" /></Pressable>
           </View>
           <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-            {(sourcesFor || []).map(s => (
-              <Pressable
-                key={s.url} onPress={() => Linking.openURL(s.url).catch(() => undefined)} style={({ pressed }) => [styles.sourceRow, pressed && { opacity: 0.7 }]}>
-                <Image source={{ uri: faviconOf(s.url) }} style={styles.sourceFav} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sourceDomain} numberOfLines={1}>{domainOf(s.url)}</Text>
-                  <Text style={styles.sourceTitle} numberOfLines={2}>{s.title || s.url}</Text>
-                </View>
-              </Pressable>
-            ))}
+            {(sourcesFor || []).map(s => <SourceSheetRow key={s.url} source={s} />)}
           </ScrollView>
         </View>
       </Modal>
@@ -831,6 +883,20 @@ function ZenApp({ session }: { session: Session }) {
           <PhoneAuth onCancel={() => setPhoneFlow(false)} />
         </View>
       ) : null}
+      {viewing ? (
+        <View style={[styles.page, { backgroundColor: c.bg, paddingTop: insets.top }]}>
+          <HtmlViewer
+            file={viewing.file}
+            onSave={content => setMessages(list => list.map(m => (m.id === viewing.id && m.html ? { ...m, html: { ...m.html, content } } : m)))}
+            onClose={() => setViewing(null)}
+          />
+        </View>
+      ) : null}
+      {voiceOpen ? (
+        <View style={[styles.page, { backgroundColor: '#000000' }]}>
+          <VoiceMode token={session.token} onAsk={askVoice} onClose={() => setVoiceOpen(false)} />
+        </View>
+      ) : null}
       {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
     </View>
   );
@@ -865,6 +931,7 @@ const styles = StyleSheet.create({
   thinkingText: { color: '#A1A1AA', fontSize: 15 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   action: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17 },
+  searchNote: { color: '#A1A1AA', fontSize: 15, lineHeight: 21, marginBottom: 4 },
   sourcesPill: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 6, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: '#1C1C1F' },
   favStack: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#1C1C1F' },
   sourcesText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },

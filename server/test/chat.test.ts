@@ -282,3 +282,133 @@ test('without a key the server still starts and chat says it is not configured',
     await h.app.close();
   }
 });
+
+/** Reads the SSE events of one chat answer, in order. */
+const eventsOf = (wire: string): Array<Record<string, any>> => wire
+  .split('\n\n')
+  .map(chunk => chunk.trim())
+  .filter(chunk => chunk.startsWith('data: {'))
+  .map(chunk => JSON.parse(chunk.slice(6)) as Record<string, any>);
+
+/** A fake that answers GNX Search and Gemini, so no network is used. */
+const searchThenGemini = (counts: { search: number; gemini: Array<{ url: string; body: any }> }): typeof fetch => (async (input: any, init: any) => {
+  const url = String(input);
+  if (url.startsWith('https://search.test')) {
+    counts.search++;
+    return new Response(JSON.stringify({
+      answer: 'Max Verstappen won the Abu Dhabi Grand Prix.',
+      sources: [
+        { title: 'Abu Dhabi GP report', url: 'https://www.formula1.com/en/latest/abu-dhabi', snippet: 'Max Verstappen won.' },
+        { title: '2026 race results', url: 'https://www.espn.com/f1/results', snippet: 'Full standings.' },
+      ],
+      parts: [{ text: 'Max Verstappen won the Abu Dhabi Grand Prix.', url: 'https://www.formula1.com/en/latest/abu-dhabi', score: 1 }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  counts.gemini.push({ url, body: JSON.parse(String(init.body)) });
+  return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Max Verstappen won (formula1.com)."}]}}]}\n\n']), {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}) as unknown as typeof fetch;
+
+const raceQuestion = {
+  messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Who won the last F1 race?' }] }],
+  threadId: 'test',
+  mode: 'instant',
+};
+
+test('a factual question searches first and shows status, sources, the answer and the list', async () => {
+  const counts = { search: 0, gemini: [] as Array<{ url: string; body: any }> };
+  process.env.GNX_SEARCH_URL = 'https://search.test';
+  const h = await harness('test-key', searchThenGemini(counts));
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(raceQuestion),
+    }).then(res => res.text());
+
+    const events = eventsOf(wire);
+    assert.equal(counts.search, 1, 'one search for the question');
+    assert.deepEqual(events.map(event => event.type), ['status', 'source', 'source', 'text-delta', 'sources']);
+    assert.equal(events[0]!.text, 'Hm, let me search about Who won the last F1 race?');
+    assert.deepEqual(events[1], {
+      type: 'source',
+      title: 'Abu Dhabi GP report',
+      url: 'https://www.formula1.com/en/latest/abu-dhabi',
+      site: 'formula1.com',
+      logo: 'https://formula1.com/favicon.ico',
+    });
+    assert.equal(events[4]!.items.length, 2);
+    assert.match(wire, /data: \[DONE\]\n\n$/);
+
+    // The results go to the model as context, and never as Gemini tools.
+    assert.equal(counts.gemini.length, 1);
+    const body = counts.gemini[0]!.body;
+    assert.equal('tools' in body, false, 'no tools: grounding 429s on this key');
+    assert.match(body.systemInstruction.parts[0].text, /Live web results for the question/);
+    assert.match(body.systemInstruction.parts[0].text, /Max Verstappen won the Abu Dhabi Grand Prix/);
+    assert.match(body.systemInstruction.parts[0].text, /Answer only from these results/);
+    assert.match(body.systemInstruction.parts[0].text, /You are GNX Smith/);
+  } finally {
+    delete process.env.GNX_SEARCH_URL;
+    await h.app.close();
+  }
+});
+
+test('a greeting answers plain, with no search and no search events', async () => {
+  const counts = { search: 0, gemini: [] as Array<{ url: string; body: any }> };
+  process.env.GNX_SEARCH_URL = 'https://search.test';
+  const h = await harness('test-key', searchThenGemini(counts));
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    }).then(res => res.text());
+
+    const events = eventsOf(wire);
+    assert.equal(counts.search, 0, 'hi does not search');
+    assert.deepEqual(events.map(event => event.type), ['text-delta']);
+    assert.doesNotMatch(wire, /"type":"status"/);
+    assert.doesNotMatch(wire, /"type":"source"/);
+    assert.doesNotMatch(counts.gemini[0]!.body.systemInstruction.parts[0].text, /Live web results/);
+  } finally {
+    delete process.env.GNX_SEARCH_URL;
+    await h.app.close();
+  }
+});
+
+test('a dead search service is not mentioned and the answer stays normal', async () => {
+  const counts = { search: 0, gemini: [] as Array<{ url: string; body: any }> };
+  process.env.GNX_SEARCH_URL = 'https://search.test';
+  const downFetch = (async (input: any, init: any) => {
+    if (String(input).startsWith('https://search.test')) {
+      counts.search++;
+      return new Response('down', { status: 502 });
+    }
+    counts.gemini.push({ url: String(input), body: JSON.parse(String(init.body)) });
+    return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Hey Dasgar!"}]}}]}\n\n']), { status: 200 });
+  }) as unknown as typeof fetch;
+  const h = await harness('test-key', downFetch);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify(raceQuestion),
+    }).then(res => res.text());
+    assert.equal(counts.search, 1);
+    const events = eventsOf(wire);
+    assert.deepEqual(events.map(event => event.type), ['status', 'text-delta']);
+    assert.doesNotMatch(counts.gemini[0]!.body.systemInstruction.parts[0].text, /Live web results/);
+  } finally {
+    delete process.env.GNX_SEARCH_URL;
+    await h.app.close();
+  }
+});

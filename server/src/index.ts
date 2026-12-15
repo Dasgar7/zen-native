@@ -6,6 +6,7 @@ import { TelegramGatewaySender } from './telegram.js';
 import { UserStore } from './store.js';
 import { writeAvatar } from './avatar.js';
 import { registerImageRoutes } from './imageapi.js';
+import { registerVoiceRoutes } from './voice.js';
 
 const env = readEnv();
 const log = {
@@ -50,6 +51,9 @@ const app = buildApp({ env, bot, codes, store, profile, log });
 
 // Images: one route in, one picture out. The provider is chosen on the server.
 registerImageRoutes(app, env, log);
+
+// Voice mode: a recording goes in, the words come back for the normal chat.
+registerVoiceRoutes(app, env, log);
 
 app.listen({ port: env.port, host: '0.0.0.0' })
   .then(async address => {

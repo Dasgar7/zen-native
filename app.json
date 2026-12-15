@@ -27,7 +27,8 @@
               "com.googleusercontent.apps.75133538810-raii1rfleh5ff1j3nnipia9jagilrvke"
             ]
           }
-        ]
+        ],
+        "NSMicrophoneUsageDescription": "Zen uses the microphone for voice mode."
       }
     },
     "android": {
@@ -83,6 +84,12 @@
           "photosPermission": "Zen uses your photo for your profile.",
           "savePhotosPermission": "Zen saves the pictures you edit to your photos.",
           "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Zen uses the microphone for voice mode."
         }
       ]
     ],

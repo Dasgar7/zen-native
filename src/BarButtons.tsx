@@ -59,6 +59,14 @@ export function SendArrow({ size = 20, color = '#FFFFFF' }: { size?: number; col
   );
 }
 
+export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x="4" y="4" width="16" height="16" rx="4" fill={color} />
+    </Svg>
+  );
+}
+
 /**
  * The round button at the right edge of the bar.
  *

@@ -1,8 +1,9 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { API_BASE } from './env';
 import type { ZenImage } from './imageapi';
+import type { HtmlFile } from './HtmlCard';
 
-export type Source = { url: string; title?: string };
+export type Source = { url: string; title?: string; site?: string; logo?: string };
 export type Step = { id: string; kind: 'search' | 'page'; status: string; query?: string; url?: string; title?: string };
 export type ChatMessage = {
   id: string;
@@ -19,6 +20,10 @@ export type ChatMessage = {
   pendingImage?: string;
   /** A picture made on the phone and sent into the chat. */
   sentImageUri?: string;
+  /** The search line, e.g. "Hm, let me search about ...". */
+  searchNote?: string;
+  /** A full HTML page from the answer, for the preview card. */
+  html?: HtmlFile;
 };
 
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -43,6 +48,12 @@ type Handlers = {
   onSource: (s: Source) => void;
   onStep: (s: Step) => void;
   onUpgrade: () => void;
+  /** The search line that shows before the answer. */
+  onStatus?: (text: string) => void;
+  /** The complete list of pages, sent once the answer is done. */
+  onSources?: (items: Source[]) => void;
+  /** A full HTML page inside the answer, for the preview card. */
+  onFile?: (file: HtmlFile) => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
@@ -96,8 +107,24 @@ export async function streamChat(opts: {
       try { ev = JSON.parse(payload); } catch { return; }
       switch (ev.type) {
         case 'text-delta': if (typeof ev.delta === 'string') opts.onText(ev.delta); break;
+        case 'status': if (typeof ev.text === 'string') opts.onStatus?.(ev.text); break;
+        case 'source':
+          if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title, site: ev.site, logo: ev.logo });
+          break;
+        case 'sources':
+          if (Array.isArray(ev.items)) {
+            opts.onSources?.((ev.items as Array<Record<string, any>>)
+              .filter(item => item && typeof item.url === 'string')
+              .map(item => ({ url: String(item.url), title: item.title, site: item.site, logo: item.logo })));
+          }
+          break;
         case 'source-url': if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title }); break;
         case 'data-research-step': if (ev.data) opts.onStep(ev.data as Step); break;
+        case 'file':
+          if (typeof ev.content === 'string' && ev.content.length > 20) {
+            opts.onFile?.({ name: typeof ev.name === 'string' ? ev.name : 'index.html', title: typeof ev.title === 'string' ? ev.title : 'index.html', content: ev.content });
+          }
+          break;
         case 'data-upgrade': opts.onUpgrade(); break;
         case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
       }

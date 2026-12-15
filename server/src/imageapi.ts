@@ -11,7 +11,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Env } from './env.js';
 import { verifySession } from './token.js';
-import { ProviderBusyError, ProviderOfflineError, generateImage, providerStatus } from './imageproviders.js';
+import { ProviderBusyError, generateImage, providerStatus } from './imageproviders.js';
 
 export type BotLog = { info: (m: string) => void; warn: (m: string) => void; error: (m: string) => void };
 
@@ -199,12 +199,10 @@ export function registerImageRoutes(app: FastifyInstance, env: Env, log: BotLog)
           retryAfterSeconds: err.retryAfterSeconds,
         });
       }
-      if (err instanceof ProviderOfflineError) {
-        log.warn(`Image generation failed: ${err.message}`);
-        return fail(reply, 503, 'image_offline', 'Zen could not make a picture right now.');
-      }
+      // Only GNX Image 1.0 makes pictures here. When it cannot, say so and
+      // send no picture from any other model.
       log.warn(`Image generation failed: ${err instanceof Error ? err.message : String(err)}`);
-      return fail(reply, 503, 'image_offline', 'Zen could not make a picture right now.');
+      return fail(reply, 503, 'image_offline', 'GNX Image is still learning this one');
     }
   });
 

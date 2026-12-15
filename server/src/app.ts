@@ -12,7 +12,8 @@ import { ensureSupabaseUser } from './supabase.js';
 import { BadImageError, decodeImage, readAvatar, writeAvatar } from './avatar.js';
 import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
 import { authorizeUrl, exchangeCode, providerConfig, signState, verifyState } from './oauth.js';
-import { buildContents, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode } from './chat.js';
+import { buildContents, type ChatMessageInput, type ChatMode } from './chat.js';
+import { answerWithSearch, lastUserQuestion } from './search.js';
 
 export type BuildOptions = {
   env: Env;
@@ -439,7 +440,6 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const stop = () => controller.abort();
     request.raw.on('close', stop);
 
-    let sent = 0;
     const send = (event: Record<string, unknown>) => {
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
     };
@@ -450,20 +450,17 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     };
 
     try {
-      await streamGemini({
+      // Search first for questions that need facts, then answer from the results.
+      await answerWithSearch({
         apiKey: env.geminiApiKey,
         mode,
-        systemInstruction: systemPrompt(user.name),
+        name: user.name,
         contents,
+        question: lastUserQuestion(messages),
         signal: controller.signal,
         fetchImpl: options.geminiFetch,
-        onDelta: delta => {
-          if (!delta) return;
-          sent += delta.trim().length;
-          send({ type: 'text-delta', delta });
-        },
+        send,
       });
-      if (!sent) send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
     } catch (err) {
       // The key and the raw Google error stay in this log line only.
       log.warn(`Chat ${threadId || '-'} failed: ${err instanceof Error ? err.message : String(err)}`);
