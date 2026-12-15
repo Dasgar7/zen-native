@@ -1,10 +1,28 @@
 appId: ai.zen.app
 ---
-# Step 6: put the keyboard away, open the sidebar, and wait for the saved chat
+# Step 6: make sure the voice screen is closed (the simulator auto-grants the
+# mic, so an earlier voice flow can leave it open), put the keyboard away,
+# close any open sidebar, then open the sidebar and wait for the saved chat
 # list to settle. The workflow takes the sidebar screenshot after this flow.
+- runFlow:
+    when:
+      visible: "Zen voice"
+    commands:
+      - tapOn:
+          point: "90%,13%"
+      - waitForAnimationToEnd:
+          timeout: 3000
 - hideKeyboard
 - waitForAnimationToEnd:
     timeout: 2000
+- runFlow:
+    when:
+      visible: "Tools"
+    commands:
+      - tapOn:
+          point: "92%,50%"
+      - waitForAnimationToEnd:
+          timeout: 3000
 - tapOn: "Open chats"
 - extendedWaitUntil:
     visible: "France president"
