@@ -8,7 +8,7 @@ import { readEnv } from '../src/env.js';
 import { UserStore } from '../src/store.js';
 import { signSession } from '../src/token.js';
 import { buildContents, CONTINUE_INSTRUCTION, systemPrompt } from '../src/chat.js';
-import { cleanQuery, keyTerms, scorePage } from '../src/search.js';
+import { cleanQuery, keyTerms, modelChain, scorePage } from '../src/search.js';
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -220,10 +220,13 @@ test('a stream that dies after 100 tokens continues and ends complete, with no e
   }
 });
 
-test('a stream that fails before the first token is tried twice, then one error event', async () => {
-  let attempts = 0;
-  const failing = (async () => {
-    attempts++;
+test('a stream that fails before the first token is tried twice, then Smith, then one error event', async () => {
+  const urls: string[] = [];
+  const failing = (async (input: any) => {
+    const url = String(input);
+    urls.push(url);
+    // Gemini is down; Smith refuses at once so the test stays fast.
+    if (url.includes('smith')) return new Response('down', { status: 400 });
     return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
   }) as unknown as typeof fetch;
   const h = await harness('test-key', failing);
@@ -236,7 +239,8 @@ test('a stream that fails before the first token is tried twice, then one error 
       body: JSON.stringify(chatBody),
     });
     const wire = await res.text();
-    assert.equal(attempts, 2, 'two tries before giving up');
+    assert.equal(urls.filter(url => !url.includes('smith')).length, 2, 'two Gemini tries before moving on');
+    assert.equal(urls.filter(url => url.includes('smith')).length, 1, 'Smith is the last resort');
     assert.match(wire, /data: \{"type":"error","errorText":"Zen could not answer. Please try again."\}/);
     assert.match(wire, /data: \[DONE\]/);
   } finally {
@@ -436,4 +440,38 @@ test('pages that miss a key entity are dropped, pages with all entities are kept
   assert.ok(scorePage(q, { title: 'President of France - Wikipedia', snippet: 'The president of France is the head of state.' }) > 0);
   assert.equal(scorePage('Who won the last F1 race?', { title: 'Weather in Yerevan', snippet: 'Sunny' }), 0);
   assert.ok(scorePage('Who won the last F1 race?', { title: 'F1 2026 results: Winners from every race', snippet: 'F1 results' }) > 0);
+});
+
+test('think mode falls back from Gemini flash to flash-lite, then to GNX Smith', async () => {
+  assert.deepEqual(modelChain('think').map(step => step.label), ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gnx-smith']);
+  assert.deepEqual(modelChain('instant').map(step => step.label), ['gemini-3.5-flash-lite', 'gnx-smith']);
+
+  const urls: string[] = [];
+  const flashDown = (async (input: any) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes('/models/gemini-3.5-flash:streamGenerateContent')) {
+      return new Response(JSON.stringify({ error: { code: 429, message: 'quota' } }), { status: 429 });
+    }
+    return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Jensen Huang is the CEO of NVIDIA."}]}}]}\n\n']), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  }) as unknown as typeof fetch;
+  const h = await harness('test-key', flashDown);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ ...chatBody, messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Hi, who are you?' }] }], mode: 'think' }),
+    }).then(res => res.text());
+    assert.match(wire, /Jensen Huang is the CEO of NVIDIA\./);
+    assert.doesNotMatch(wire, /"type":"error"/);
+    assert.ok(urls.some(url => url.includes('gemini-3.5-flash:')), 'flash was tried first');
+    assert.ok(urls.some(url => url.includes('gemini-3.5-flash-lite:')), 'flash-lite answered after the 429');
+  } finally {
+    await h.app.close();
+  }
 });

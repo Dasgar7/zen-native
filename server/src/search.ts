@@ -627,6 +627,100 @@ export function htmlFromAnswer(answer: string): { name: string; title: string; c
   return { name: 'index.html', title, content };
 }
 
+/** The last resort model: GNX Smith, our own small Qwen server. */
+const SMITH_FALLBACK_URL = 'https://smith-63p0.onrender.com';
+
+type ModelStep = { label: string; mode: ChatMode; smithUrl?: string };
+
+/** Models to try, in order, until one sends text. Think mode never dies on a 429. */
+export function modelChain(mode: ChatMode, smithUrl = (process.env.SMITH_URL || '').trim() || SMITH_FALLBACK_URL): ModelStep[] {
+  const smith: ModelStep = { label: 'gnx-smith', mode: 'instant', smithUrl };
+  if (mode === 'think') {
+    return [
+      { label: 'gemini-3.5-flash', mode: 'think' },
+      { label: 'gemini-3.5-flash-lite', mode: 'instant' },
+      smith,
+    ];
+  }
+  return [{ label: 'gemini-3.5-flash-lite', mode: 'instant' }, smith];
+}
+
+/** One streamed answer from GNX Smith (OpenAI-compatible API). Returns the text. */
+async function streamSmithAnswer(
+  base: string,
+  systemInstruction: string,
+  contents: GeminiContent[],
+  onDelta: (text: string) => void,
+  signal: AbortSignal | undefined,
+  doFetch: typeof fetch,
+): Promise<string> {
+  const messages = [
+    { role: 'system', content: systemInstruction },
+    ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => part.text).join('\n\n') })),
+  ];
+  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 1600 });
+  let lastError: unknown;
+  // The free Smith server sleeps when idle: a 502 or 503 is it waking up.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (signal?.aborted) break;
+    try {
+      const res = await doFetch(`${base.replace(/\/+$/, '')}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body,
+        signal,
+      });
+      if (!res.ok || !res.body) {
+        const detail = await res.text().catch(() => '');
+        lastError = new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 120)}` : ''}`);
+        if ((res.status === 502 || res.status === 503) && attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          continue;
+        }
+        throw lastError;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      const handle = (line: string) => {
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') return;
+        let event: any;
+        try { event = JSON.parse(payload); } catch { return; }
+        if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
+        const delta = event?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) {
+          text += delta;
+          onDelta(delta);
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index: number;
+        while ((index = buffer.indexOf('\n')) >= 0) {
+          handle(buffer.slice(0, index).replace(/\r$/, ''));
+          buffer = buffer.slice(index + 1);
+        }
+      }
+      if (buffer.trim()) handle(buffer.trim());
+      return text;
+    } catch (err) {
+      lastError = err;
+      if (signal?.aborted) throw err;
+      if (attempt < 2 && /fetch failed|network|ECONN|ETIMEDOUT/i.test(String(err))) {
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError ?? new Error('Smith did not answer');
+}
+
 export type AnswerOptions = {
   apiKey: string;
   mode: ChatMode;
@@ -671,26 +765,40 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
 
   let sent = 0;
   let answer = '';
-  try {
-    await streamGemini({
-      apiKey: options.apiKey,
-      mode: options.mode,
-      systemInstruction: instruction,
-      contents: options.contents,
-      signal: options.signal,
-      fetchImpl: options.fetchImpl,
-      onDelta: delta => {
-        if (!delta) return;
-        sent += delta.trim().length;
-        answer += delta;
-        options.send({ type: 'text-delta', delta });
-      },
-    });
-  } catch (err) {
-    // Once text is on the screen the partial answer stays; no error replaces it.
-    if (sent) return;
-    throw err;
+  let lastError: unknown;
+  for (const step of modelChain(options.mode)) {
+    if (options.signal?.aborted) break;
+    const before = sent;
+    const onDelta = (delta: string) => {
+      if (!delta) return;
+      sent += delta.trim().length;
+      answer += delta;
+      options.send({ type: 'text-delta', delta });
+    };
+    try {
+      if (step.smithUrl) {
+        await streamSmithAnswer(step.smithUrl, instruction, options.contents, onDelta, options.signal, options.fetchImpl ?? fetch);
+      } else {
+        await streamGemini({
+          apiKey: options.apiKey,
+          mode: step.mode,
+          systemInstruction: instruction,
+          contents: options.contents,
+          signal: options.signal,
+          fetchImpl: options.fetchImpl,
+          onDelta,
+        });
+      }
+      // The model answered with text: done.
+      if (sent > before) break;
+      lastError = new Error(`${step.label} sent no text`);
+    } catch (err) {
+      // Once text is on the screen the partial answer stays; no error replaces it.
+      if (sent > before) break;
+      lastError = err;
+    }
   }
+  if (!sent && lastError) throw lastError;
 
   if (!sent) {
     options.send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
