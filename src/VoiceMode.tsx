@@ -7,13 +7,13 @@
  * phone's own speech (expo-speech): no paid service, no key.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
 import { AudioModule, RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { recordingToBase64, speechText, transcribe, voiceFor } from './voice';
 
-type Phase = 'listening' | 'thinking' | 'speaking' | 'error';
+type Phase = 'ask' | 'listening' | 'thinking' | 'speaking' | 'error';
 
 const MAX_LISTEN_MS = 15_000;
 /** Below this level the room is quiet; three quiet checks end the recording. */
@@ -29,10 +29,12 @@ export function VoiceMode({ token, onAsk, onClose }: {
   const insets = useSafeAreaInsets();
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const state = useAudioRecorderState(recorder, 250);
-  const [phase, setPhase] = useState<Phase>('listening');
+  const [phase, setPhase] = useState<Phase>('ask');
   const [heard, setHeard] = useState('');
   const [reply, setReply] = useState('');
   const [note, setNote] = useState('');
+  /** True when the user said no to the microphone: show a Settings button. */
+  const [denied, setDenied] = useState(false);
 
   const closed = useRef(false);
   const busy = useRef(false);
@@ -70,15 +72,21 @@ export function VoiceMode({ token, onAsk, onClose }: {
     busy.current = true;
     quiet.current = 0;
     setNote('');
+    setDenied(false);
     setPhase('listening');
     try {
+      // Ask for the microphone first, then set the iOS audio session to record.
       const perm = await AudioModule.requestRecordingPermissionsAsync();
       if (!perm.granted) {
-        setNote('Zen needs the microphone: turn it on in Settings.');
+        setDenied(true);
+        setNote('Zen needs the microphone for voice mode. Turn it on in Settings.');
         setPhase('error');
         busy.current = false;
         return;
       }
+      await AudioModule.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      // A stopped or half-started recorder from a failed try is cleared first.
+      try { if (recorder.isRecording) await recorder.stop(); } catch { /* not recording */ }
       await recorder.prepareToRecordAsync();
       recorder.record();
       startedAt.current = Date.now();
@@ -146,10 +154,10 @@ export function VoiceMode({ token, onAsk, onClose }: {
     }
   }, [state, phase]);
 
-  // Start listening when the screen opens.
+  // Ask for the microphone first: the recorder starts only after the user taps
+  // the big circle and the system gives permission.
   useEffect(() => {
     closed.current = false;
-    listen();
     return () => {
       closed.current = true;
       if (autoStop.current) clearTimeout(autoStop.current);
@@ -160,13 +168,26 @@ export function VoiceMode({ token, onAsk, onClose }: {
   }, []);
 
   const onCircle = () => {
-    if (phase === 'listening') {
-      finishRef.current();
+    if (phase === 'ask') {
+      listen();
     } else if (phase === 'speaking') {
       Speech.stop().catch(() => undefined); // the loop starts listening again
+    } else if (phase === 'listening') {
+      // Still waiting for the recorder to start, or recording: a tap restarts
+      // a mic that failed, and ends a live recording.
+      if (recorder.isRecording || state.isRecording) finishRef.current();
+      else { busy.current = false; listen(); }
     } else if (phase === 'error') {
+      // A real retry: clear the old timer and the busy flag, then start again.
+      busy.current = false;
+      if (autoStop.current) { clearTimeout(autoStop.current); autoStop.current = null; }
       listen();
     }
+  };
+
+  const openSettings = () => {
+    if (Platform.OS === 'ios') Linking.openURL('app-settings:').catch(() => undefined);
+    else Linking.openSettings().catch(() => undefined);
   };
 
   const close = () => {
@@ -178,8 +199,8 @@ export function VoiceMode({ token, onAsk, onClose }: {
   };
 
   const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, phase === 'listening' ? 1.08 : 1.04] });
-  const label = phase === 'listening' ? 'Listening…' : phase === 'thinking' ? 'Thinking…' : phase === 'speaking' ? 'Speaking…' : 'Try again';
-  const hint = phase === 'listening' ? 'Tap to send' : phase === 'speaking' ? 'Tap to stop Zen' : phase === 'error' ? 'Tap to listen again' : '';
+  const label = phase === 'ask' ? 'Voice mode' : phase === 'listening' ? 'Listening…' : phase === 'thinking' ? 'Thinking…' : phase === 'speaking' ? 'Speaking…' : 'Try again';
+  const hint = phase === 'ask' ? 'Tap to turn on your microphone' : phase === 'listening' ? 'Tap to send' : phase === 'speaking' ? 'Tap to stop Zen' : phase === 'error' ? 'Tap to listen again' : '';
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 20 }]}>
@@ -192,7 +213,7 @@ export function VoiceMode({ token, onAsk, onClose }: {
 
       <View style={styles.middle}>
         <Text style={styles.phase}>{label}</Text>
-        <Pressable onPress={onCircle} accessibilityRole="button" accessibilityLabel={label} style={styles.circleWrap}>
+        <Pressable onPress={onCircle} accessibilityRole="button" accessibilityLabel={phase === 'ask' ? 'Turn on the microphone' : label} style={styles.circleWrap}>
           <Animated.View style={[styles.halo, { transform: [{ scale }] }]} />
           <View style={[styles.circle, phase === 'error' && styles.circleError]}>
             <View style={styles.bars}>
@@ -204,6 +225,12 @@ export function VoiceMode({ token, onAsk, onClose }: {
           </View>
         </Pressable>
         {note ? <Text style={styles.note}>{note}</Text> : <Text style={styles.hint}>{hint}</Text>}
+        {phase === 'ask' ? <Text style={styles.askText}>Zen voice needs your microphone to listen and answer you out loud. Nothing is recorded until you tap.</Text> : null}
+        {denied ? (
+          <Pressable onPress={openSettings} accessibilityRole="button" accessibilityLabel="Open Settings" style={({ pressed }) => [styles.settingsBtn, pressed && { opacity: 0.7 }]}>
+            <Text style={styles.settingsBtnText}>Open Settings</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.transcript}>
@@ -242,7 +269,10 @@ const styles = StyleSheet.create({
   barMid: { height: 28 },
   barTall: { height: 44 },
   hint: { color: '#8E8E93', fontSize: 15 },
+  askText: { color: '#8E8E93', fontSize: 14, lineHeight: 20, textAlign: 'center', paddingHorizontal: 18 },
   note: { color: '#FF8A8A', fontSize: 15, textAlign: 'center', paddingHorizontal: 10 },
+  settingsBtn: { height: 44, paddingHorizontal: 22, borderRadius: 22, backgroundColor: '#1C1C1E', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
+  settingsBtnText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
   transcript: { minHeight: 130, gap: 14 },
   line: { gap: 4 },
   who: { color: '#71717A', fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase' },

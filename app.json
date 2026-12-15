@@ -28,7 +28,8 @@
             ]
           }
         ],
-        "NSMicrophoneUsageDescription": "Zen uses the microphone for voice mode."
+        "NSMicrophoneUsageDescription": "Zen uses the microphone for voice mode.",
+        "NSSpeechRecognitionUsageDescription": "Zen uses speech recognition for voice mode."
       }
     },
     "android": {

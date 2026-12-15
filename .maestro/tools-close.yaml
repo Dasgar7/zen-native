@@ -1,0 +1,12 @@
+appId: ai.zen.app
+---
+# Close the tool sheet and go back to the chat.
+- tapOn: "Close"
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Open chats"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000

@@ -1,0 +1,9 @@
+appId: ai.zen.app
+---
+# Close voice mode and land back on the chat.
+- tapOn: "Close voice mode"
+- extendedWaitUntil:
+    visible: "Open chats"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 2000

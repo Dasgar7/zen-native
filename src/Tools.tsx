@@ -1,7 +1,7 @@
 /** Tools: the connector list. Connect with OAuth or a pasted key. */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, Animated, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -140,17 +140,28 @@ const PREVIEW_ITEMS: ConnectorInfo[] = [
   { id: 'google-drive', name: 'Google Drive', kind: 'oauth', available: true, connected: false },
   { id: 'slack', name: 'Slack', kind: 'oauth', available: true, connected: false },
   { id: 'figma', name: 'Figma', kind: 'oauth', available: true, connected: false },
-  { id: 'airtable', name: 'Airtable', kind: 'key', available: true, connected: false },
-  { id: 'notion', name: 'Notion', kind: 'key', available: true, connected: false },
+  { id: 'airtable', name: 'Airtable', kind: 'oauth', available: true, connected: false },
+  { id: 'notion', name: 'Notion', kind: 'oauth', available: true, connected: false },
 ];
 
+/**
+ * Open the provider's sign-in page. Three ways, in order, so it always opens:
+ * an in-app auth sheet, the in-app browser, then Safari itself.
+ */
 async function openInBrowser(url: string) {
-  const browser = WebBrowser as unknown as { openBrowserSession?: (u: string) => Promise<unknown> };
-  if (typeof browser.openBrowserSession === 'function') {
-    await browser.openBrowserSession(url);
+  try {
+    await WebBrowser.openAuthSessionAsync(url, 'zen://oauth');
     return;
+  } catch { /* try the next way */ }
+  try {
+    await WebBrowser.openBrowserAsync(url);
+    return;
+  } catch { /* try the next way */ }
+  try {
+    await Linking.openURL(url);
+  } catch {
+    throw new Error('Zen could not open the sign-in page. Try again.');
   }
-  await WebBrowser.openBrowserAsync(url);
 }
 
 export function ToolsScreen({ onClose }: { onClose: () => void }) {
@@ -203,16 +214,18 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
     setBusy(item.id); setError('');
     try {
       const { url } = await startConnector(token, item.id);
+      // The sign-in page opens now; when it closes, wait for the server to have it.
       await openInBrowser(url);
-      // The browser sends the user back here; wait for the server to have it.
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(resolve => setTimeout(resolve, 2000));
         const res = await listConnectors(token);
         setItems(res.connectors);
         if (res.connectors.find(conn => conn.id === item.id)?.connected) break;
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not start the connection.');
+      const message = err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Could not start the connection.';
+      setError(message);
+      Alert.alert(item.name, message);
     } finally {
       setBusy('');
     }

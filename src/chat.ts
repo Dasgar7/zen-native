@@ -20,8 +20,16 @@ export type ChatMessage = {
   pendingImage?: string;
   /** A picture made on the phone and sent into the chat. */
   sentImageUri?: string;
-  /** The search line, e.g. "Hm, let me search about ...". */
+  /** The short status line the model wrote for the screen, e.g. "Searching the web". */
   searchNote?: string;
+  /** Short thinking lines of the process block. */
+  thoughts?: string[];
+  /** The web pages found for this answer (the process block shows them). */
+  found?: Source[];
+  /** How many pages were read for the answer. */
+  readCount?: number;
+  /** Seconds the thinking took, shown as "Thought for N seconds". */
+  thoughtSeconds?: number;
   /** A full HTML page from the answer, for the preview card. */
   html?: HtmlFile;
 };
@@ -54,6 +62,12 @@ type Handlers = {
   onSources?: (items: Source[]) => void;
   /** A full HTML page inside the answer, for the preview card. */
   onFile?: (file: HtmlFile) => void;
+  /** One short thinking line of the process block. */
+  onThought?: (text: string) => void;
+  /** The web pages found, with the count, for the process block. */
+  onFound?: (items: Source[], count: number) => void;
+  /** How many pages were read, for the process block. */
+  onRead?: (count: number) => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
@@ -81,7 +95,7 @@ export async function streamChat(opts: {
   if (opts.signal.aborted) onAbort();
   else opts.signal.addEventListener('abort', onAbort);
   armIdle();
-  const hardTimer = setTimeout(stopGuard, 120_000);
+  const hardTimer = setTimeout(stopGuard, 150_000);
 
   try {
     const res = await expoFetch(`${API_BASE}/api/chat`, {
@@ -108,6 +122,16 @@ export async function streamChat(opts: {
       switch (ev.type) {
         case 'text-delta': if (typeof ev.delta === 'string') opts.onText(ev.delta); break;
         case 'status': if (typeof ev.text === 'string') opts.onStatus?.(ev.text); break;
+        case 'thought': if (typeof ev.text === 'string') opts.onThought?.(ev.text); break;
+        case 'found':
+          if (Array.isArray(ev.items)) {
+            const items = (ev.items as Array<Record<string, any>>)
+              .filter(item => item && typeof item.url === 'string')
+              .map(item => ({ url: String(item.url), title: item.title, site: item.site, logo: item.logo }));
+            opts.onFound?.(items, typeof ev.count === 'number' ? ev.count : items.length);
+          }
+          break;
+        case 'read': if (typeof ev.count === 'number') opts.onRead?.(ev.count); break;
         case 'source':
           if (typeof ev.url === 'string') opts.onSource({ url: ev.url, title: ev.title, site: ev.site, logo: ev.logo });
           break;

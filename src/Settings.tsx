@@ -12,6 +12,7 @@ import { saveProfile } from './api';
 import { useAuth } from './auth';
 import { useTheme, type Scheme } from './theme';
 import { pickProfilePhoto } from './photo';
+import { saveAvatarData } from './avatar';
 
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
@@ -68,6 +69,8 @@ export function SettingsScreen({ onClose, onSignOut, onChangePhone }: {
     setBusy(true); setError('');
     try {
       const res = await saveProfile(token, { photo: photoDraft });
+      // Keep a local copy and a backup, so the photo shows offline too.
+      if (session?.user.id) await saveAvatarData(session.user.id, photoDraft);
       patchUser({ avatarUrl: res.user.avatarUrl });
       setPhotoDraft(null);
     } catch (err) {

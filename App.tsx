@@ -20,6 +20,8 @@ import { domainOf, fromParts, newId, streamChat, type ChatMessage, type Source }
 import { SourceBubbles, SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, RoundButton, SendButton } from './src/BarButtons';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
+import { ThoughtCard } from './src/ThoughtCard';
+import { cacheAvatar, loadAvatar } from './src/avatar';
 import { VoiceMode } from './src/VoiceMode';
 import { Markdown } from './src/Markdown';
 import { AuthScreen } from './src/AuthScreen';
@@ -33,7 +35,7 @@ import { ImageCard, ImagePendingCard } from './src/ImageCard';
 import { ImageEditor } from './src/editor/ImageEditor';
 import { ImageApiError, generateImage, type ZenImage } from './src/imageapi';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Session } from './src/api';
+import { fetchMe, type Session } from './src/api';
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
 
@@ -106,6 +108,25 @@ function GlassCircle({ size, label, onPress, children, style }: {
   );
 }
 
+/** Demo answer for the screenshot build only (preview session, no server). */
+const PREVIEW_DEMO: ChatMessage = {
+  id: 'preview-demo',
+  role: 'assistant',
+  text: 'Emmanuel Macron is the president of France. He has held the office since May 2017.',
+  sources: [
+    { url: 'https://en.wikipedia.org/wiki/President_of_France', title: 'President of France', site: 'en.wikipedia.org', logo: 'https://en.wikipedia.org/favicon.ico' },
+    { url: 'https://en.wikipedia.org/wiki/List_of_presidents_of_France', title: 'List of presidents of France', site: 'en.wikipedia.org', logo: 'https://en.wikipedia.org/favicon.ico' },
+    { url: 'https://www.elysee.fr/en', title: 'Welcome to the official website of the President of France', site: 'elysee.fr', logo: 'https://elysee.fr/favicon.ico' },
+    { url: 'https://www.nbcnews.com', title: 'Who is Emmanuel Macron, the new President of France?', site: 'nbcnews.com', logo: 'https://nbcnews.com/favicon.ico' },
+    { url: 'https://www.nytimes.com', title: 'Former President of France Loses Appeal in Graft Case', site: 'nytimes.com', logo: 'https://nytimes.com/favicon.ico' },
+    { url: 'https://www.reuters.com', title: 'Far-right leader Marine Le Pen to run for president of France', site: 'reuters.com', logo: 'https://reuters.com/favicon.ico' },
+  ],
+  steps: [],
+  thoughts: ['Searching for the France president', 'Reading Wikipedia and news pages', 'Writing the answer'],
+  readCount: 2,
+  thoughtSeconds: 6,
+};
+
 function greeting(name: string) {
   const h = new Date().getHours();
   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
@@ -145,7 +166,7 @@ function Root() {
 function ZenApp({ session }: { session: Session }) {
   const insets = useSafeAreaInsets();
   const { width: screenW, height: screenH } = useWindowDimensions();
-  const { signOut: endSession } = useAuth();
+  const { signOut: endSession, patchUser } = useAuth();
   const { c } = useTheme();
 
   // ---- Settings and Tools pages slide in from the right ----
@@ -182,11 +203,43 @@ function ZenApp({ session }: { session: Session }) {
   const fullName: string = nameParts || session.user.email?.split('@')[0] || session.user.phone || 'You';
   const firstName = nameParts ? nameParts.split(' ')[0] : '';
   const avatarLetter = (nameParts || session.user.email || 'Zen').slice(0, 1).toUpperCase();
-  const avatarUrl: string | undefined = session.user.avatarUrl;
+  // The photo: local cache first (works offline), then the account URL.
+  const [localAvatar, setLocalAvatar] = useState<string | null>(null);
+  useEffect(() => {
+    if (PREVIEW_MODE) return;
+    let alive = true;
+    const uid = session.user.id;
+    (async () => {
+      const cached = await loadAvatar(uid);
+      if (alive && cached) setLocalAvatar(cached);
+      if (session.user.avatarUrl && !session.user.avatarUrl.startsWith('data:')) {
+        const fresh = await cacheAvatar(uid, session.user.avatarUrl);
+        if (alive && fresh) setLocalAvatar(fresh);
+      }
+    })();
+    return () => { alive = false; };
+  }, [session.user.id, session.user.avatarUrl]);
+  // Refresh name and photo from the account on the server.
+  useEffect(() => {
+    if (PREVIEW_MODE) return;
+    let alive = true;
+    fetchMe(session.token)
+      .then(res => {
+        if (!alive) return;
+        const next: Partial<Session['user']> = {};
+        if (res.user.name && res.user.name !== session.user.name) next.name = res.user.name;
+        if (res.user.avatarUrl && res.user.avatarUrl !== session.user.avatarUrl) next.avatarUrl = res.user.avatarUrl;
+        if (Object.keys(next).length) patchUser(next);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.token]);
+  const avatarUrl: string | undefined = localAvatar || session.user.avatarUrl;
 
   const [threads, setThreads] = useState<Thread[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
@@ -441,8 +494,10 @@ function ZenApp({ session }: { session: Session }) {
     // failed answer, so the list never shows the same question twice.
     const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
     const history = retry ? cleaned : [...cleaned, userMsg];
-    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [] }]);
+    setMessages([...history, { id: assistantId, role: 'assistant', text: '', sources: [], steps: [], thoughts: [], thoughtSeconds: undefined }]);
     setBusy(true); setStatus(mode === 'thinking' ? 'Thinking' : 'Working');
+    const startedAt = Date.now();
+    let seconds: number | undefined;
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
 
     const patch = (fn: (m: ChatMessage) => ChatMessage) => setMessages(list => list.map(m => m.id === assistantId ? fn(m) : m));
@@ -462,9 +517,19 @@ function ZenApp({ session }: { session: Session }) {
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
         token, threadId: threadId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
-        onText: d => { pending += d; setStatus(''); },
+        onText: d => {
+          if (!d) return;
+          if (seconds === undefined) {
+            seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+            patch(m => ({ ...m, thoughtSeconds: seconds }));
+          }
+          pending += d; setStatus('');
+        },
         onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
         onStatus: text => { setStatus(text); patch(m => ({ ...m, searchNote: text })); },
+        onThought: text => patch(m => ({ ...m, thoughts: [...(m.thoughts || []), text] })),
+        onFound: (items, count) => patch(m => ({ ...m, found: items, sources: items.slice(0, count) })),
+        onRead: count => patch(m => ({ ...m, readCount: count })),
         onSources: items => patch(m => ({ ...m, sources: items })),
         onFile: file => patch(m => ({ ...m, html: file })),
         onStep: step => {
@@ -525,6 +590,9 @@ function ZenApp({ session }: { session: Session }) {
         onText: d => { answer += d; patch(m => ({ ...m, text: answer })); },
         onSource: src => patch(m => (m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] })),
         onStatus: t => patch(m => ({ ...m, searchNote: t })),
+        onThought: text => patch(m => ({ ...m, thoughts: [...(m.thoughts || []), text] })),
+        onFound: (items, count) => patch(m => ({ ...m, found: items, sources: items.slice(0, count) })),
+        onRead: count => patch(m => ({ ...m, readCount: count })),
         onSources: items => patch(m => ({ ...m, sources: items })),
         onFile: file => patch(m => ({ ...m, html: file })),
         onStep: () => undefined,
@@ -599,8 +667,19 @@ function ZenApp({ session }: { session: Session }) {
       return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
     }
     const streaming = busy && item.id === lastAssistant?.id;
+    const hasProcess = Boolean((item.thoughts && item.thoughts.length) || (item.found && item.found.length));
     if (!item.text && streaming) {
-      return <View style={styles.thinkingRow}><ActivityIndicator size="small" color={ACCENT} /><Text style={styles.thinkingText}>{status || 'Thinking'}</Text></View>;
+      return (
+        <View style={styles.assistantBlock}>
+          {hasProcess ? (
+            <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming />
+          ) : null}
+          <View style={styles.thinkingRow}>
+            <ActivityIndicator size="small" color={ACCENT} />
+            <Text style={styles.thinkingText} numberOfLines={2}>{status || item.searchNote || 'Thinking'}</Text>
+          </View>
+        </View>
+      );
     }
     // One plain line, and a tap sends the last question again.
     if (item.error) {
@@ -612,8 +691,11 @@ function ZenApp({ session }: { session: Session }) {
     }
     return (
       <View style={styles.assistantBlock}>
-        {item.searchNote && (streaming || !item.text) ? (
-          <Text style={styles.searchNote}>{item.searchNote}</Text>
+        {hasProcess ? (
+          <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming={streaming} />
+        ) : null}
+        {item.searchNote && streaming && !hasProcess ? (
+          <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
         ) : null}
         {item.sources.length ? <SourceBubbles items={item.sources} /> : null}
         <Markdown text={item.text} color="#F4F4F5" />
@@ -756,9 +838,21 @@ function ZenApp({ session }: { session: Session }) {
                         const next = Math.round(e.nativeEvent.layout.width);
                         if (next > 0 && next !== barWidth) setBarWidth(next);
                       }}
-                      style={[styles.bar, { height: barHeight, borderRadius: barRadius, backgroundColor: c.bar }]}
+                      style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
                       {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
+                      <BlurView pointerEvents="none" tint="dark" intensity={55} style={[StyleSheet.absoluteFill, { borderRadius: 30 }]} />
+                      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bar === '#FFFFFF' ? 'rgba(255,255,255,0.5)' : 'rgba(22,22,24,0.36)' }]} />
+                      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={barWidth} height={120}>
+                        <Defs>
+                          <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
+                            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.16} />
+                            <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.03} />
+                            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
+                          </LinearGradient>
+                        </Defs>
+                        <Rect x={0} y={0} width={barWidth} height={120} fill="url(#zenBarSheen)" />
+                      </Svg>
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
                         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
@@ -911,7 +1005,7 @@ const styles = StyleSheet.create({
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12, backgroundColor: 'transparent' },
   glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
   headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
 
@@ -943,7 +1037,7 @@ const styles = StyleSheet.create({
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: '#1C1C1F', alignItems: 'center', justifyContent: 'center' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  bar: { backgroundColor: '#1C1C1E', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
+  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
   barSecond: { overflow: 'hidden', gap: 4 },

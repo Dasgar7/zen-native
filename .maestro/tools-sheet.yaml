@@ -1,0 +1,9 @@
+appId: ai.zen.app
+---
+# Step 3b: on the Tools page, tap a tool to open its sign-in sheet.
+- tapOn: "GitHub"
+- extendedWaitUntil:
+    visible: "Connect GitHub"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000

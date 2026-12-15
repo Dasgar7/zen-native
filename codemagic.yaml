@@ -165,6 +165,16 @@ workflows:
           flow tools.yaml
           shot shot-3-tools.png
 
+          flow tools-sheet.yaml
+          shot shot-6-tools-sheet.png
+
+          flow tools-close.yaml
+
+          flow voice.yaml
+          shot shot-7-voice-mic.png
+
+          flow voice-close.yaml
+
           flow bar.yaml
           shot shot-4-bar-open.png
 

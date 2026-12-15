@@ -1,39 +1,63 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { BlurView } from 'expo-blur';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 /** The brand green: the send button when there is text to send. */
 export const SEND_GREEN = '#0DB14B';
 
-/** A round flat button with a dark circle behind it (the short bar). */
+/** The soft glass layers shared by every bar button: blur, wash, top sheen, hairline edge. */
+function GlassLayers({ size, radius, tint, sheenId }: { size: number; radius: number; tint?: string; sheenId: string }) {
+  return (
+    <>
+      <BlurView pointerEvents="none" tint="dark" intensity={55} style={[StyleSheet.absoluteFill, { borderRadius: radius }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: tint || 'rgba(22,22,24,0.34)' }]} />
+      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={size} height={size}>
+        <Defs>
+          <LinearGradient id={sheenId} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
+            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
+          </LinearGradient>
+        </Defs>
+        <Rect x={0} y={0} width={size} height={size} fill={`url(#${sheenId})`} />
+      </Svg>
+    </>
+  );
+}
+
+/** A round glass button (the short bar). */
 export function RoundButton({ size = 40, label, onPress, children }: {
   size?: number; label: string; onPress: () => void; children: React.ReactNode;
 }) {
+  const radius = size / 2;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={6}
-      style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2, backgroundColor: '#26262A' }, pressed && { opacity: 0.65 }]}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.65 }]}
     >
+      <GlassLayers size={size} radius={radius} sheenId="zenRoundSheen" />
       {children}
     </Pressable>
   );
 }
 
-/** The same button with no circle behind it (the tall bar). */
+/** The same glass button without a hard circle (the tall bar button). */
 export function BareButton({ size = 44, label, onPress, children }: {
   size?: number; label: string; onPress: () => void; children: React.ReactNode;
 }) {
+  const radius = size / 2;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
-      style={({ pressed }) => [styles.bare, { width: size, height: size }, pressed && { opacity: 0.6 }]}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.6 }]}
     >
+      <GlassLayers size={size} radius={radius} sheenId="zenBareSheen" />
       {children}
     </Pressable>
   );
@@ -68,16 +92,17 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 }
 
 /**
- * The round button at the right edge of the bar.
+ * The round glass button at the right edge of the bar.
  *
- * With text it is a filled green send button. Empty, it is a quiet dark circle
- * with the voice glyph, or a faint green ring while the field waits for a word.
+ * With text it is a filled green glass send button. Empty, it is quiet glass
+ * with the voice glyph, or a faint green ring while the tall bar waits for a word.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
-  const background = busy ? '#3A3A3F' : hasText ? SEND_GREEN : tall ? 'transparent' : '#26262A';
+  const radius = size / 2;
   const ring = !hasText && !busy && tall;
+  const tint = busy ? 'rgba(58,58,63,0.85)' : hasText ? 'rgba(13,177,75,0.92)' : tall ? 'rgba(22,22,24,0.28)' : 'rgba(22,22,24,0.34)';
   return (
     <Pressable
       onPress={busy ? onStop : onPress}
@@ -85,18 +110,15 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : 'Voice mode'}
       hitSlop={8}
       style={({ pressed }) => [
-        styles.round,
         {
-          width: size,
-          height: size,
-          borderRadius: size / 2,
-          backgroundColor: background,
-          borderWidth: ring ? 1.5 : 0,
-          borderColor: 'rgba(13,177,75,0.55)',
+          width: size, height: size, borderRadius: radius, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+          borderWidth: ring ? 1.5 : StyleSheet.hairlineWidth,
+          borderColor: ring ? 'rgba(13,177,75,0.55)' : 'rgba(255,255,255,0.2)',
         },
         pressed && { opacity: 0.7 },
       ]}
     >
+      <GlassLayers size={size} radius={radius} tint={tint} sheenId="zenSendSheen" />
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
       ) : hasText ? (
@@ -110,7 +132,4 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
   );
 }
 
-const styles = StyleSheet.create({
-  round: { alignItems: 'center', justifyContent: 'center' },
-  bare: { alignItems: 'center', justifyContent: 'center' },
-});
+const styles = StyleSheet.create({});

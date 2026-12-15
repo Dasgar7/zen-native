@@ -1,0 +1,9 @@
+appId: ai.zen.app
+---
+# Step 3c: open voice mode from the closed bar. The screen asks for the mic.
+- tapOn: "Voice mode"
+- extendedWaitUntil:
+    visible: "Zen voice"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
