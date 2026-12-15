@@ -1,12 +1,34 @@
 appId: ai.zen.app
 ---
-# Close the tool sheet and go back to the chat.
+# Close the tool sheet, leave the Tools page, and close the sidebar it lands on.
 - tapOn: "Close"
 - waitForAnimationToEnd:
     timeout: 2000
 - tapOn: "Back"
+- waitForAnimationToEnd:
+    timeout: 3000
+# Back from Tools lands on the sidebar; tap the dim to close it.
+- runFlow:
+    when:
+      visible: "Search tools"
+    commands:
+      - tapOn:
+          point: "92%,50%"
+      - waitForAnimationToEnd:
+          timeout: 2000
+- runFlow:
+    when:
+      visible: "Tools"
+    commands:
+      - tapOn:
+          point: "92%,50%"
+      - waitForAnimationToEnd:
+          timeout: 5000
 - extendedWaitUntil:
     visible: "Open chats"
     timeout: 10000
+- extendedWaitUntil:
+    notVisible: "Tools"
+    timeout: 10000
 - waitForAnimationToEnd:
-    timeout: 3000
+    timeout: 2000
