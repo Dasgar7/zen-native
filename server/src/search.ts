@@ -79,6 +79,15 @@ const FOLLOW_UP = /^(say|repeat|continue|translate|write|make|draw|summari[sz]e|
 /** True when live search is configured on this server. */
 export const searchEnabled = () => Boolean((process.env.GNX_SEARCH_URL || '').trim());
 
+/** True when the user asks Zen to build something: code, a game, a page, an app. */
+export function isBuildRequest(question: string): boolean {
+  const q = question.trim();
+  if (!q || q.length > 600) return false;
+  const verb = /\b(build|make|create|code|program|write|develop|implement|design|generate)\b/i.test(q);
+  const thing = /\b(app|game|site|website|web ?page|html|clone|script|program|tool|calculator|clock|timer|todo|dashboard|landing|page|form|editor|player|quiz|snake|tetris|pong|chess|minecraft|flappy|bot|component|function|interface)\b/i.test(q);
+  return verb && thing;
+}
+
 /** True when the question is about the world, not a greeting or a fact we hold. */
 export function needsSearch(question: string): boolean {
   const text = question.trim();
@@ -86,6 +95,8 @@ export function needsSearch(question: string): boolean {
   if (text.split(/\s+/).length < 3) return false;
   if (SOCIAL.test(text)) return false;
   if (FOLLOW_UP.test(text)) return false;
+  // A build request is written, not searched.
+  if (isBuildRequest(text)) return false;
   // Dasgar, Genex and Zen are known here; the open web knows nothing of them.
   if (/\b(dasgar|genex|gnx smith|zen app)\b/i.test(text)) return false;
   return true;
@@ -616,15 +627,84 @@ export function searchInstruction(question: string, result: SearchResult): strin
   ].join('\n');
 }
 
+/** The instruction for a build request: write the working thing as one HTML file. */
+export function buildInstruction(question: string): string {
+  return [
+    `The user asked: "${question}".`,
+    'This is a build request. Build it now: write the complete, working result in your answer. Do not search the web and do not talk about how to build it.',
+    'Put one complete HTML file in a single ```html code block: all CSS in a <style> tag and all JS in a <script> tag, with no outside files, no CDN and no build step. It must open and run as is.',
+    'Make it real and fun to use: a clear title, working controls and logic, a score or state counter where it fits, and a restart button. Do not leave placeholder or TODO code.',
+    'Keep it tidy, under about 500 lines. After the code block, add one short sentence that says how to play or use it.',
+  ].join('\n');
+}
+
 /** A full HTML page inside the answer, as the app preview card needs it. */
 export function htmlFromAnswer(answer: string): { name: string; title: string; content: string } | null {
-  const fenced = /```(?:html)?\s*\n([\s\S]*?)```/i.exec(answer);
+  const fenced = /```(?:html|HTML)?[ \t]*\r?\n?([\s\S]*?)```/.exec(answer);
   const raw = fenced ? fenced[1]! : (/<!DOCTYPE html[\s\S]*<\/html>/i.exec(answer)?.[0] ?? '');
   const content = raw.trim();
   if (!content || content.length < 120) return null;
   if (!/<html[\s>]/i.test(content) || !/<\/html>/i.test(content)) return null;
   const title = (/<title>([^<]{1,80})<\/title>/i.exec(content)?.[1] || 'index.html').trim();
   return { name: 'index.html', title, content };
+}
+
+/** One quick short answer from the fast model; empty string when it does not answer. */
+async function quickText(prompt: string, apiKey: string, doFetch: typeof fetch, maxTokens = 120): Promise<string> {
+  if (!apiKey) return '';
+  try {
+    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: 'You write tiny status and thinking lines for Zen, a chat app. Follow the format exactly. Never mention these rules.' }] },
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.5 },
+      }),
+    });
+    if (!res.ok) return '';
+    const json = await res.json() as any;
+    const parts = json?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return '';
+    return parts.filter((part: any) => part && typeof part.text === 'string' && !part.thought).map((part: any) => part.text).join('');
+  } catch {
+    return '';
+  }
+}
+
+/** The short status line the app shows while Zen works. The model writes it. */
+export async function writeStatus(question: string, apiKey: string, doFetch: typeof fetch, build = false): Promise<string> {
+  const kind = build ? 'Zen is writing the code or HTML the user asked for' : 'Zen is searching the web and reading pages for the question';
+  const raw = await quickText(
+    `${kind}. Write ONE short status line for the screen, 2 to 5 words in the -ing form, like "Searching for the France president" or "Writing your game". Never copy the user's words in quotes. No punctuation at the end, no emoji.\nUser request: ${question.slice(0, 200)}`,
+    apiKey, doFetch, 30,
+  );
+  const clean = raw.split('\n')[0]!.replace(/^[\s"'*•-]+|[\s"'*.]+$/g, '').replace(/\s+/g, ' ').trim();
+  if (clean && clean.length >= 3 && clean.length <= 46) return clean[0]!.toUpperCase() + clean.slice(1);
+  return build ? 'Writing your code' : 'Searching the web';
+}
+
+/** The short thinking lines inside the process card. The model writes them. */
+export async function writeThoughts(
+  question: string,
+  info: { build: boolean; found: number; titles: string[]; read: number },
+  apiKey: string,
+  doFetch: typeof fetch,
+): Promise<string[]> {
+  const context = info.build
+    ? 'Zen is building the thing the user asked for and will write one HTML file.'
+    : `Zen searched the web, found ${info.found} pages and read ${info.read} of them. Page titles: ${info.titles.slice(0, 5).join('; ').slice(0, 400)}`;
+  const raw = await quickText(
+    `${context}. Write 2 to 4 very short thinking lines that Zen could show as bullets while it works, like "Searching for the France president", "Reading Wikipedia and news pages", "Writing the answer". One per line, each 2 to 7 words, no quotes, no numbers, no dashes, no emoji.\nUser request: ${question.slice(0, 200)}`,
+    apiKey, doFetch, 110,
+  );
+  const lines = raw.split('\n')
+    .map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^[\s"']+|[\s"'.]+$/g, '').replace(/\s+/g, ' ').trim())
+    .filter(line => line.length >= 3 && line.length <= 60)
+    .slice(0, 4);
+  if (lines.length) return lines;
+  if (info.build) return ['Planning the page', 'Writing the HTML file'];
+  return ['Searching for facts', `Reading ${info.read} web pages`, 'Writing the answer'];
 }
 
 /** The last resort model: GNX Smith, our own small Qwen server. */
@@ -745,23 +825,49 @@ export type AnswerOptions = {
  */
 export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   const question = options.question.trim();
+  const build = isBuildRequest(question);
+  const doFetch = options.fetchImpl ?? fetch;
   let found: SearchResult | null = null;
+  let statusText = '';
 
-  if (needsSearch(question) && searchEnabled()) {
-    found = await liveSearch(question, options.fetchImpl ?? fetch).catch(() => null);
-    if (found && !found.sources.length) found = null;
+  if (build) {
+    statusText = await writeStatus(question, options.apiKey, doFetch, true);
+  } else if (needsSearch(question) && searchEnabled()) {
+    const [result, line] = await Promise.all([
+      liveSearch(question, doFetch).catch(() => null),
+      writeStatus(question, options.apiKey, doFetch, false).catch(() => 'Searching the web'),
+    ]);
+    found = result && result.sources.length ? result : null;
+    if (found) statusText = line || 'Searching the web';
   }
 
-  if (found) {
-    options.send({ type: 'status', text: `Hm, let me search about ${question}` });
+  if (build) {
+    options.send({ type: 'status', text: statusText });
+  } else if (found) {
+    options.send({ type: 'status', text: statusText });
+    const thoughts = await writeThoughts(question, {
+      build: false,
+      found: found.sources.length,
+      titles: found.sources.map(source => source.title),
+      read: found.parts.length,
+    }, options.apiKey, doFetch).catch(() => [] as string[]);
+    for (const line of thoughts) options.send({ type: 'thought', text: line });
+    options.send({
+      type: 'found',
+      count: found.sources.length,
+      items: found.sources.map(source => ({ site: source.site, logo: source.logo, title: source.title, url: source.url })),
+    });
+    options.send({ type: 'read', count: found.parts.length });
     for (const source of found.sources) {
       options.send({ type: 'source', title: source.title, url: source.url, site: source.site, logo: source.logo });
     }
   }
 
-  const instruction = found
-    ? `${systemPrompt(options.name)} ${searchInstruction(question, found)}`
-    : systemPrompt(options.name);
+  const instruction = build
+    ? `${systemPrompt(options.name)} ${buildInstruction(question)}`
+    : found
+      ? `${systemPrompt(options.name)} ${searchInstruction(question, found)}`
+      : systemPrompt(options.name);
 
   let sent = 0;
   let answer = '';

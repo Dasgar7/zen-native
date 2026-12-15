@@ -15,6 +15,8 @@ export type UserRecord = {
   email?: string;
   name?: string;
   avatarUrl?: string;
+  /** The uploaded photo as base64 JPEG, so a lost file still comes back. */
+  avatarData?: string;
   googleSub?: string;
   createdAt: string;
   lastSeenAt: string;

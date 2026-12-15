@@ -5,7 +5,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-export type OAuthProviderId = 'google' | 'github' | 'slack' | 'notion' | 'linear' | 'dropbox' | 'spotify';
+export type OAuthProviderId = 'google' | 'github' | 'slack' | 'notion' | 'linear' | 'dropbox' | 'spotify' | 'airtable';
 
 export type ConnectorKind = 'oauth' | 'key' | 'soon';
 
@@ -28,7 +28,7 @@ export const CONNECTORS: ConnectorDef[] = [
   { id: 'notion', name: 'Notion', kind: 'oauth', provider: 'notion' },
   { id: 'linear', name: 'Linear', kind: 'oauth', provider: 'linear' },
   { id: 'dropbox', name: 'Dropbox', kind: 'oauth', provider: 'dropbox' },
-  { id: 'airtable', name: 'Airtable', kind: 'key' },
+  { id: 'airtable', name: 'Airtable', kind: 'oauth', provider: 'airtable' },
   { id: 'supabase', name: 'Supabase', kind: 'key' },
   { id: 'vercel', name: 'Vercel', kind: 'key' },
   { id: 'render', name: 'Render', kind: 'key' },

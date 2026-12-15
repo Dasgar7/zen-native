@@ -11,7 +11,7 @@ import { GoogleNotConfiguredError, InvalidGoogleTokenError, verifyGoogleIdToken,
 import { ensureSupabaseUser } from './supabase.js';
 import { BadImageError, decodeImage, readAvatar, writeAvatar } from './avatar.js';
 import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
-import { authorizeUrl, exchangeCode, providerConfig, signState, verifyState } from './oauth.js';
+import { authorizeUrl, exchangeCode, pkcePair, providerConfig, signState, verifyState } from './oauth.js';
 import { buildContents, type ChatMessageInput, type ChatMode } from './chat.js';
 import { answerWithSearch, lastUserQuestion } from './search.js';
 
@@ -380,6 +380,9 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       }
       await writeAvatar(env.dataDir, user.id, bytes);
       patch.avatarUrl = `${baseUrl(request, env)}/auth/avatar/${user.id}?v=${Date.now()}`;
+      // Keep a copy inside the account record too, so the photo comes back
+      // with the profile even when the avatar file is gone.
+      patch.avatarData = bytes.toString('base64');
     }
     if (!Object.keys(patch).length) throw bad('nothing_to_change', 'Send a name or a photo.');
     const updated = (await store.update(user.id, patch)) ?? user;
@@ -389,7 +392,12 @@ export function buildApp(options: BuildOptions): FastifyInstance {
 
   app.get('/auth/avatar/:id', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const bytes = await readAvatar(env.dataDir, id);
+    let bytes = await readAvatar(env.dataDir, id);
+    if (!bytes) {
+      // The file may be gone after a restart; the account record keeps a copy.
+      const user = await store.get(id);
+      if (user?.avatarData) bytes = Buffer.from(user.avatarData, 'base64');
+    }
     if (!bytes) return reply.status(404).send({ error: { code: 'not_found', message: 'No photo for this account.' } });
     reply.header('Cache-Control', 'public, max-age=300');
     return reply.type('image/jpeg').send(bytes);
@@ -472,6 +480,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   // ---- Connectors ----
   app.get('/connectors', async (request, reply) => {
     const claims = await bearer(request);
+    // The account record holds an uploaded photo that the browser can load.
     const mine = await connectors.list(claims.sub);
     const list = CONNECTORS.map(def => {
       const saved = mine.find(m => m.connector === def.id);
@@ -499,8 +508,10 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!def || def.kind !== 'oauth' || !def.provider) throw new ApiError(404, 'connector_unsupported', 'This connector is not ready yet.');
     const cfg = providerConfig(env, def.provider);
     if (!cfg) throw new ApiError(501, 'connector_not_configured', 'This connector has no keys on the server yet.');
-    const state = signState(env.sessionSecret, { userId: claims.sub, connector: def.id, exp: Date.now() + 10 * 60_000 });
-    return reply.send({ url: authorizeUrl(cfg, redirectUri(request, def.provider), state, def.scope) });
+    const payload = { userId: claims.sub, connector: def.id, exp: Date.now() + 10 * 60_000 };
+    const state = signState(env.sessionSecret, payload);
+    const pkce = def.provider === 'airtable' ? { challenge: pkcePair(env.sessionSecret, payload).challenge } : undefined;
+    return reply.send({ url: authorizeUrl(cfg, redirectUri(request, def.provider), state, def.scope, pkce) });
   });
 
   app.get('/auth/oauth/:provider/callback', async (request, reply) => {
@@ -516,7 +527,8 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       return reply.type('text/html').status(400).send(htmlPage('The app did not allow the connection. You can close this page.'));
     }
     try {
-      const result = await exchangeCode(cfg, query.code, redirectUri(request, provider));
+      const verifier = provider === 'airtable' ? pkcePair(env.sessionSecret, payload).verifier : undefined;
+      const result = await exchangeCode(cfg, query.code, redirectUri(request, provider), verifier);
       await connectors.set({
         userId: payload.userId,
         connector: def.id,

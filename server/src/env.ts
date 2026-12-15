@@ -19,7 +19,7 @@ export type Env = {
   telegramWebhookSecret?: string;
   dataDir: string;
   /** OAuth apps for connectors. A missing pair means that connector is not served yet. */
-  oauth: Record<'google' | 'github' | 'slack' | 'notion' | 'linear' | 'dropbox' | 'spotify', { clientId: string; clientSecret: string }>;
+  oauth: Record<'google' | 'github' | 'slack' | 'notion' | 'linear' | 'dropbox' | 'spotify' | 'airtable', { clientId: string; clientSecret: string }>;
   supabaseUrl?: string;
   supabaseServiceRoleKey?: string;
   supabaseJwtSecret?: string;
@@ -72,6 +72,7 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
       linear: { clientId: read('LINEAR_CLIENT_ID'), clientSecret: read('LINEAR_CLIENT_SECRET') },
       dropbox: { clientId: read('DROPBOX_APP_KEY') || read('DROPBOX_CLIENT_ID'), clientSecret: read('DROPBOX_APP_SECRET') || read('DROPBOX_CLIENT_SECRET') },
       spotify: { clientId: read('SPOTIFY_CLIENT_ID'), clientSecret: read('SPOTIFY_CLIENT_SECRET') },
+      airtable: { clientId: read('AIRTABLE_CLIENT_ID'), clientSecret: read('AIRTABLE_CLIENT_SECRET') },
     },
     supabaseUrl: read('SUPABASE_URL') || undefined,
     supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,

@@ -309,6 +309,8 @@ const searchThenGemini = (counts: { search: number; gemini: Array<{ url: string;
       parts: [{ text: 'Max Verstappen won the Abu Dhabi Grand Prix F1 race.', url: 'https://www.formula1.com/en/latest/abu-dhabi', score: 1 }],
     }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
+  // The tiny status/thought helper calls are not part of the answer stream.
+  if (!url.includes('streamGenerateContent')) return new Response('{}', { status: 500 });
   counts.gemini.push({ url, body: JSON.parse(String(init.body)) });
   return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Max Verstappen won (formula1.com)."}]}}]}\n\n']), {
     status: 200,
@@ -337,16 +339,27 @@ test('a factual question searches first and shows status, sources, the answer an
 
     const events = eventsOf(wire);
     assert.equal(counts.search, 1, 'one search for the question');
-    assert.deepEqual(events.map(event => event.type), ['status', 'source', 'source', 'text-delta', 'sources']);
-    assert.equal(events[0]!.text, 'Hm, let me search about Who won the last F1 race?');
-    assert.deepEqual(events[1], {
+    const types = events.map(event => event.type);
+    assert.equal(types[0], 'status');
+    assert.ok(!/Hm, let me search about/.test(events[0]!.text), 'the status is not the old fixed template with the whole question');
+    assert.ok(events[0]!.text.length > 0 && events[0]!.text.length <= 46);
+    assert.ok(types.includes('thought'), 'thought lines come before the answer');
+    const foundEvent = events.find(event => event.type === 'found')!;
+    assert.equal(foundEvent.count, 2);
+    assert.equal(foundEvent.items[0].site, 'formula1.com');
+    const readEvent = events.find(event => event.type === 'read')!;
+    assert.ok(readEvent.count >= 1);
+    const firstSource = events.find(event => event.type === 'source')!;
+    assert.deepEqual(firstSource, {
       type: 'source',
       title: 'F1 Abu Dhabi GP race report',
       url: 'https://www.formula1.com/en/latest/abu-dhabi',
       site: 'formula1.com',
       logo: 'https://formula1.com/favicon.ico',
     });
-    assert.equal(events[4]!.items.length, 2);
+    assert.ok(types.indexOf('status') < types.indexOf('source'));
+    assert.ok(types.indexOf('read') < types.indexOf('text-delta'));
+    assert.equal(events.find(event => event.type === 'sources')!.items.length, 2);
     assert.match(wire, /data: \[DONE\]\n\n$/);
 
     // The results go to the model as context, and never as Gemini tools.
@@ -472,6 +485,47 @@ test('think mode falls back from Gemini flash to flash-lite, then to GNX Smith',
     assert.ok(urls.some(url => url.includes('gemini-3.5-flash:')), 'flash was tried first');
     assert.ok(urls.some(url => url.includes('gemini-3.5-flash-lite:')), 'flash-lite answered after the 429');
   } finally {
+    await h.app.close();
+  }
+});
+
+test('a build request writes one HTML file and does not search', async () => {
+  const counts = { search: 0, gemini: [] as Array<{ url: string; body: any }> };
+  process.env.GNX_SEARCH_URL = 'https://search.test';
+  const html = '<!DOCTYPE html><html><head><title>Minecraft Clone</title></head><body><canvas id="c"></canvas><script>console.log("game loop"); const block="stone";</script></body></html>';
+  const builder = (async (input: any, init: any) => {
+    const url = String(input);
+    if (url.startsWith('https://search.test')) { counts.search++; return new Response('{}', { status: 500 }); }
+    if (url.includes('generateContent')) return new Response('{}', { status: 500 });
+    if (url.includes('/v1/chat/completions')) return new Response('no', { status: 400 });
+    counts.gemini.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response(sse([
+      `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Here is your game.\n```html\n' + html + '\n```' }] } }] })}\n\n`,
+    ]), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  }) as unknown as typeof fetch;
+  const h = await harness('test-key', builder);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Build Minecraft clone in single html' }] }], threadId: 'test', mode: 'think' }),
+    }).then(res => res.text());
+    const events = eventsOf(wire);
+    assert.equal(counts.search, 0, 'a build request does not search');
+    assert.equal(events[0]!.type, 'status');
+    assert.equal(events.some(event => event.type === 'found'), false);
+    assert.equal(events.some(event => event.type === 'source'), false);
+    const file = events.find(event => event.type === 'file')!;
+    assert.ok(file, 'the answer carries the HTML file');
+    assert.equal(file.title, 'Minecraft Clone');
+    assert.match(file.content, /<canvas id="c">/);
+    const prompt = counts.gemini[0]!.body.systemInstruction.parts[0].text;
+    assert.match(prompt, /build request/);
+    assert.match(prompt, /```html code block/);
+  } finally {
+    delete process.env.GNX_SEARCH_URL;
     await h.app.close();
   }
 });

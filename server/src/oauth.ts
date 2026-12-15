@@ -2,7 +2,7 @@
  * OAuth for connectors. Each provider gets an authorize URL, a token exchange,
  * and a short-lived signed state that carries the Zen user id.
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Env } from './env.js';
 import type { OAuthProviderId } from './connectors.js';
 
@@ -48,6 +48,7 @@ const SCOPES: Record<OAuthProviderId, string> = {
   linear: 'read,write',
   dropbox: '',
   spotify: 'user-read-email playlist-read-private',
+  airtable: 'data.records:read data.records:write schema.bases:read',
 };
 
 const AUTHORIZE: Record<OAuthProviderId, string> = {
@@ -58,10 +59,19 @@ const AUTHORIZE: Record<OAuthProviderId, string> = {
   linear: 'https://linear.app/oauth/authorize',
   dropbox: 'https://www.dropbox.com/oauth2/authorize',
   spotify: 'https://accounts.spotify.com/authorize',
+  airtable: 'https://airtable.com/oauth2/v1/authorize',
 };
 
+/** PKCE for providers that require it (Airtable). The verifier is derived from
+ * the signed state, so nothing has to be stored between start and callback. */
+export function pkcePair(secret: string, payload: StatePayload): { verifier: string; challenge: string } {
+  const verifier = createHmac('sha256', secret).update(`pkce:${payload.userId}:${payload.connector}:${payload.exp}`).digest('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
 /** The URL the user opens in the browser to approve the connector. */
-export function authorizeUrl(cfg: ProviderConfig, redirectUri: string, state: string, scope?: string): string {
+export function authorizeUrl(cfg: ProviderConfig, redirectUri: string, state: string, scope?: string, pkce?: { challenge: string }): string {
   const url = new URL(AUTHORIZE[cfg.id]);
   url.searchParams.set('client_id', cfg.clientId);
   url.searchParams.set('redirect_uri', redirectUri);
@@ -79,6 +89,10 @@ export function authorizeUrl(cfg: ProviderConfig, redirectUri: string, state: st
   if (cfg.id === 'dropbox') url.searchParams.set('token_access_type', 'offline');
   if (cfg.id === 'linear') url.searchParams.set('prompt', 'consent');
   if (cfg.id === 'slack') url.searchParams.set('scope', wanted || 'channels:read');
+  if (cfg.id === 'airtable' && pkce) {
+    url.searchParams.set('code_challenge', pkce.challenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+  }
   return url.toString();
 }
 
@@ -156,7 +170,20 @@ async function exchangeSpotify(cfg: ProviderConfig, code: string, redirectUri: s
   return { accessToken: json.access_token, refreshToken: json.refresh_token, account: who?.email || who?.display_name };
 }
 
-const EXCHANGERS: Record<OAuthProviderId, (cfg: ProviderConfig, code: string, redirectUri: string) => Promise<ExchangeResult>> = {
+async function exchangeAirtable(cfg: ProviderConfig, code: string, redirectUri: string, verifier?: string): Promise<ExchangeResult> {
+  const json = await postForm('https://airtable.com/oauth2/v1/token', {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+    client_id: cfg.clientId,
+    ...(verifier ? { code_verifier: verifier } : {}),
+  }, { Authorization: basic(cfg.clientId, cfg.clientSecret) });
+  if (typeof json.access_token !== 'string') throw new Error('Airtable did not return a token.');
+  const who = await getJson('https://api.airtable.com/v0/whoami', json.access_token);
+  return { accessToken: json.access_token, refreshToken: json.refresh_token, account: who?.email };
+}
+
+const EXCHANGERS: Record<OAuthProviderId, (cfg: ProviderConfig, code: string, redirectUri: string, verifier?: string) => Promise<ExchangeResult>> = {
   google: exchangeGoogle,
   github: exchangeGithub,
   slack: exchangeSlack,
@@ -164,10 +191,11 @@ const EXCHANGERS: Record<OAuthProviderId, (cfg: ProviderConfig, code: string, re
   linear: exchangeLinear,
   dropbox: exchangeDropbox,
   spotify: exchangeSpotify,
+  airtable: exchangeAirtable,
 };
 
-export const exchangeCode = (cfg: ProviderConfig, code: string, redirectUri: string) =>
-  EXCHANGERS[cfg.id](cfg, code, redirectUri);
+export const exchangeCode = (cfg: ProviderConfig, code: string, redirectUri: string, verifier?: string) =>
+  EXCHANGERS[cfg.id](cfg, code, redirectUri, verifier);
 
 /** Signed state: no server memory needed between the start and the callback. */
 export type StatePayload = { userId: string; connector: string; exp: number };
