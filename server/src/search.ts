@@ -609,6 +609,7 @@ export function searchInstruction(question: string, result: SearchResult): strin
     'A season review or results page lists events in order: read to its end, or use the page title, before you give the latest winner.',
     'If the pages do not contain the answer, use your own knowledge and say plainly that the answer comes from your own knowledge, not from the pages.',
     'Never reply that you could not find the answer. Never leave the answer empty.',
+    'Live search has already run for this question. Never say that live search is coming, and never say that you cannot search.',
     'Name the source you used in a short phrase in brackets, like (formula1.com). Do not list links; the app shows them.',
     'Do not invent facts, dates, names or numbers. Use facts from the pages first, then your own knowledge.',
     ...lines,
