@@ -1,0 +1,48 @@
+name: Attach built IPA to the test release
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_url:
+        description: Codemagic artefact URL of the IPA
+        required: true
+      asset_name:
+        description: File name on the release
+        required: true
+        default: Zen-unsigned-1.0.0.ipa
+      codemagic_token:
+        description: Codemagic API token (used only to download the artefact)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the IPA from Codemagic and check it
+        env:
+          ARTIFACT_URL: ${{ inputs.artifact_url }}
+          CODEMAGIC_TOKEN: ${{ inputs.codemagic_token }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -H "x-auth-token: $CODEMAGIC_TOKEN" "$ARTIFACT_URL" -o "$ASSET_NAME"
+          ls -l "$ASSET_NAME"
+          sha256sum "$ASSET_NAME"
+          unzip -l "$ASSET_NAME" | grep -m1 'Payload/Zen.app/'
+
+      - name: Upload the IPA to the zen-test-build release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+        run: |
+          set -euo pipefail
+          gh release upload zen-test-build "$ASSET_NAME" --clobber --repo "${{ github.repository }}"
+
+      - name: List the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view zen-test-build --repo "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size)"'
