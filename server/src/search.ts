@@ -160,7 +160,7 @@ const hasTerm = (text: string, term: string): boolean => {
 const hasExactTerm = (text: string, term: string): boolean => matchOne(text, term);
 
 /** Pages about a different kind of thing (a game, a film) are not about the question. */
-const OFF_TOPIC = /\b(video game|game|film|movie|song|album|disambiguation|dictionary|definition|meaning|wiktionary|lyrics)\b/i;
+const OFF_TOPIC = /\b(video game|racing game|kart racing|film|movie|song|album|disambiguation|dictionary|definition|meaning|wiktionary|lyrics)\b/i;
 
 /** The entities a page must contain to speak about the question. */
 export function keyTerms(question: string): string[] {
@@ -178,7 +178,7 @@ export function scorePage(question: string, page: { title?: string; snippet?: st
   const terms = keyTerms(question);
   if (!terms.length) return questionWords(question).some(word => text.includes(word)) ? 1 : 0;
   // A page about a game, film or dictionary word is not about the question.
-  const offTopic = OFF_TOPIC.exec(title)?.[0];
+  const offTopic = OFF_TOPIC.exec(`${title} ${page.snippet || ''}`)?.[0];
   if (offTopic && !new RegExp(`\\b${escapeRegExp(offTopic)}\\b`, 'i').test(question)) return 0;
   let matched = 0;
   let exact = 0;
