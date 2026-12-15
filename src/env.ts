@@ -21,10 +21,12 @@ export const API_CONFIGURED = API_BASE.length > 0;
 // The Zen Google Cloud project clients. Public IDs, not secrets.
 const DEFAULT_WEB_CLIENT_ID = '75133538810-2rdh6tt8vum224jc2pdop7qerrjj3qo8.apps.googleusercontent.com';
 const DEFAULT_IOS_CLIENT_ID = '75133538810-raii1rfleh5ff1j3nnipia9jagilrvke.apps.googleusercontent.com';
+// Android client: package ai.zen.app, signed with the debug key that Expo prebuild uses.
+const DEFAULT_ANDROID_CLIENT_ID = '75133538810-bls3glaubq342rns8t0dlo9cdoilsaum.apps.googleusercontent.com';
 
 export const GOOGLE_WEB_CLIENT_ID = env('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID') || DEFAULT_WEB_CLIENT_ID;
 export const GOOGLE_IOS_CLIENT_ID = env('EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID') || DEFAULT_IOS_CLIENT_ID;
-export const GOOGLE_ANDROID_CLIENT_ID = env('EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID');
+export const GOOGLE_ANDROID_CLIENT_ID = env('EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID') || DEFAULT_ANDROID_CLIENT_ID;
 
 export const GOOGLE_CONFIGURED = Boolean(GOOGLE_WEB_CLIENT_ID || GOOGLE_IOS_CLIENT_ID || GOOGLE_ANDROID_CLIENT_ID);
 
