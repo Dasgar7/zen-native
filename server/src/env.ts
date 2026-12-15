@@ -75,7 +75,8 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
       airtable: { clientId: read('AIRTABLE_CLIENT_ID'), clientSecret: read('AIRTABLE_CLIENT_SECRET') },
     },
     supabaseUrl: read('SUPABASE_URL') || undefined,
-    supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || undefined,
+    // SUPABASE_KEY is the name used on Render; the full name still works too.
+    supabaseServiceRoleKey: read('SUPABASE_SERVICE_ROLE_KEY') || read('SUPABASE_KEY') || undefined,
     supabaseJwtSecret: read('SUPABASE_JWT_SECRET') || undefined,
     corsOrigins: readList('CORS_ORIGINS'),
     geminiApiKey: read('GEMINI_API_KEY'),

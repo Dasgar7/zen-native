@@ -14,6 +14,7 @@ import { CONNECTORS, ConnectorStore, connectorById } from './connectors.js';
 import { authorizeUrl, exchangeCode, pkcePair, providerConfig, signState, verifyState } from './oauth.js';
 import { buildContents, type ChatMessageInput, type ChatMode } from './chat.js';
 import { answerWithSearch, lastUserQuestion } from './search.js';
+import { ChatStore, ChatStoreError, isChatId } from './chats.js';
 
 export type BuildOptions = {
   env: Env;
@@ -24,6 +25,8 @@ export type BuildOptions = {
   codes?: PhoneCodeService;
   store?: UserStore;
   connectors?: ConnectorStore;
+  /** Chats and messages in Supabase. Tests pass a fake; production uses the env values. */
+  chats?: ChatStore;
   /** Lets the webhook path ask for a name and a photo too. */
   profile?: BotProfileApi;
   now?: () => number;
@@ -100,6 +103,10 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     : undefined);
   const store = options.store ?? new UserStore(env.dataDir);
   const connectors = options.connectors ?? new ConnectorStore(env.dataDir);
+  const chats = options.chats ?? new ChatStore(
+    env.supabaseUrl && env.supabaseServiceRoleKey ? { url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey } : null,
+    (message: string) => log.warn(message),
+  );
   const codes = options.codes ?? new PhoneCodeService({
     mode: env.telegramMode,
     botUsername: env.telegramBotUsername,
@@ -127,6 +134,19 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (request.method === 'OPTIONS') return reply.status(204).send();
   });
 
+  // An empty body with a JSON content type (for example DELETE sent with headers) is not an error.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_request, body, done) => {
+    const text = typeof body === 'string' ? body : String(body ?? '');
+    if (!text.trim()) return done(null, undefined);
+    try {
+      done(null, JSON.parse(text));
+    } catch {
+      const err = new Error('Invalid JSON body.') as Error & { statusCode?: number };
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  });
+
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof ApiError) {
       return reply.status(error.statusCode).send({ error: { code: error.code, message: error.message, ...error.extra } });
@@ -146,9 +166,41 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (error instanceof InvalidGoogleTokenError) {
       return reply.status(401).send({ error: { code: 'invalid_google_token', message: error.message } });
     }
+    if (error instanceof ChatStoreError) {
+      if (error.status === 404) return reply.status(404).send({ error: { code: 'not_found', message: 'Chat not found.' } });
+      if (error.status !== 503) log.warn(`Chat storage error: ${error.message}`);
+      const unavailable = error.status === 503 || error.status === 502 || error.status === 500 || error.status === 429;
+      return reply.status(unavailable ? 503 : error.status).send({
+        error: { code: unavailable ? 'chat_store_unavailable' : 'invalid_request', message: unavailable ? 'Chat history is not available right now.' : error.message },
+      });
+    }
+    // Fastify's own client errors (for example an empty body with a JSON type) keep their 4xx status.
+    const fastifyStatus = (error as { statusCode?: number }).statusCode;
+    if (typeof fastifyStatus === 'number' && fastifyStatus >= 400 && fastifyStatus < 500) {
+      return reply.status(fastifyStatus).send({ error: { code: 'invalid_request', message: fastifyStatus === 400 ? 'Send a valid JSON body.' : (error instanceof Error ? error.message : 'Bad request.') } });
+    }
     log.error(`Unhandled auth error: ${error instanceof Error ? error.message : String(error)}`);
     return reply.status(500).send({ error: { code: 'server_error', message: 'Something went wrong. Please try again.' } });
   });
+
+  /** Keep the users table in step with the account record. A failure never blocks sign in. */
+  const syncUserRecord = async (user: UserRecord, provider?: 'phone' | 'google'): Promise<void> => {
+    if (!chats.configured) return;
+    try {
+      await chats.ensureUser({
+        id: user.id,
+        phone: user.phone,
+        email: user.email,
+        name: user.name,
+        avatarUrl: user.avatarUrl,
+        avatarData: user.avatarData,
+        providers: user.providers,
+        ...(provider ? { provider } : {}),
+      });
+    } catch (err) {
+      log.warn(`Supabase user sync failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
 
   const withSession = async (reply: FastifyReply, user: UserRecord, provider: 'phone' | 'google') => {
     const { token, expiresAt } = await signSession(env, user);
@@ -293,7 +345,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     botUsername: env.telegramBotUsername,
     keypad: shareNumberKeyboard().keyboard.length,
     googleConfigured: hasGoogleConfig(env.googleClientIds),
-    supabaseConfigured: Boolean(env.supabaseUrl && env.supabaseServiceRoleKey && env.supabaseJwtSecret),
+    supabaseConfigured: Boolean(env.supabaseUrl && env.supabaseServiceRoleKey),
     chatConfigured: Boolean(env.geminiApiKey),
   }));
 
@@ -356,6 +408,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const healed = await restoreUser(claims);
     const user = healed;
     const provider = claims.providers?.includes('google') ? 'google' : 'phone';
+    await syncUserRecord(user, provider);
     return reply.send({ user: publicUser(user, provider) });
   });
 
@@ -387,6 +440,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!Object.keys(patch).length) throw bad('nothing_to_change', 'Send a name or a photo.');
     const updated = (await store.update(user.id, patch)) ?? user;
     const provider = claims.providers?.includes('google') ? 'google' : 'phone';
+    await syncUserRecord(updated, provider);
     return reply.send({ user: publicUser(updated, provider) });
   });
 
@@ -431,6 +485,15 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     if (!contents.length) return reply.status(400).send({ error: 'Send a message first.' });
     const mode: ChatMode = input.mode === 'think' ? 'think' : 'instant';
     const threadId = typeof input.threadId === 'string' ? input.threadId.slice(0, 200) : '';
+    const chatId = typeof input.chatId === 'string' && isChatId(input.chatId) ? input.chatId : undefined;
+    const userText = typeof input.userMessage === 'string' && input.userMessage.trim() ? input.userMessage.trim() : lastUserQuestion(messages);
+    const userMessageId = typeof input.userMessageId === 'string' && input.userMessageId.trim() ? input.userMessageId.trim().slice(0, 80) : undefined;
+    const assistantMessageId = typeof input.assistantMessageId === 'string' && input.assistantMessageId.trim() ? input.assistantMessageId.trim().slice(0, 80) : undefined;
+    const startedAt = Date.now();
+    if (chatId && chats.configured) {
+      // The users row must exist before a chat can point at it.
+      await syncUserRecord(user, claims.providers?.includes('google') ? 'google' : 'phone');
+    }
 
     // From here we own the socket: headers first, then one event per delta.
     reply.hijack();
@@ -448,7 +511,25 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const stop = () => controller.abort();
     request.raw.on('close', stop);
 
+    // Everything the process card needs is kept here and saved with the answer.
+    const captured: { thoughts: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown } = { thoughts: [] };
+    let answer = '';
+    let firstTextAt = 0;
     const send = (event: Record<string, unknown>) => {
+      switch (event.type) {
+        case 'text-delta':
+          if (typeof event.delta === 'string') {
+            if (!firstTextAt && event.delta) firstTextAt = Date.now();
+            answer += event.delta;
+          }
+          break;
+        case 'thought': if (typeof event.text === 'string' && captured.thoughts.length < 12) captured.thoughts.push(event.text); break;
+        case 'found': if (Array.isArray(event.items)) captured.found = event.items; break;
+        case 'read': if (typeof event.count === 'number') captured.readCount = event.count; break;
+        case 'sources': if (Array.isArray(event.items)) captured.sources = event.items; break;
+        case 'file': if (typeof event.content === 'string') captured.html = { name: event.name, title: event.title, content: event.content }; break;
+        case 'status': if (typeof event.text === 'string') captured.searchNote = event.text; break;
+      }
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
     };
     const finish = () => {
@@ -456,6 +537,13 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       raw.end();
       request.raw.off('close', stop);
     };
+    // The user turn is written while the model works.
+    const userSave: Promise<boolean> = chatId && chats.configured && userText.trim()
+      ? chats.appendMessage(user.id, chatId, { id: userMessageId, role: 'user', content: userText, meta: { mode } }).then(() => true, err => {
+        log.warn(`Chat user message save failed: ${err instanceof Error ? err.message : String(err)}`);
+        return false;
+      })
+      : Promise.resolve(false);
 
     try {
       // Search first for questions that need facts, then answer from the results.
@@ -474,7 +562,105 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       log.warn(`Chat ${threadId || '-'} failed: ${err instanceof Error ? err.message : String(err)}`);
       if (!raw.writableEnded) send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
     }
+    // Save the exchange. A storage failure never changes the answer the user got.
+    if (chatId) {
+      let saved = false;
+      try {
+        const userSaved = await userSave;
+        let assistantSaved = false;
+        if (userSaved && answer.trim()) {
+          const meta: Record<string, unknown> = {
+            thoughtSeconds: Math.max(1, Math.round(((firstTextAt || Date.now()) - startedAt) / 1000)),
+          };
+          if (captured.thoughts.length) meta.thoughts = captured.thoughts;
+          if (captured.found) meta.found = captured.found;
+          if (captured.sources) meta.sources = captured.sources;
+          if (captured.readCount !== undefined) meta.readCount = captured.readCount;
+          if (captured.searchNote) meta.searchNote = captured.searchNote;
+          if (captured.html) meta.html = captured.html;
+          try {
+            await chats.appendMessage(user.id, chatId, { id: assistantMessageId, role: 'assistant', content: answer.trim(), meta });
+            assistantSaved = true;
+          } catch (err) {
+            log.warn(`Chat answer save failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+        saved = userSaved && assistantSaved;
+      } catch (err) {
+        log.warn(`Chat save failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (!raw.writableEnded) send({ type: 'saved', chatId, saved });
+    }
     if (!raw.writableEnded) finish();
+  });
+
+  // ---- Chats (saved history, one account per row) ----
+  const withChatUser = async (request: FastifyRequest): Promise<UserRecord> => {
+    const claims = await bearer(request);
+    const user = await restoreUser(claims);
+    if (!chats.configured) throw new ChatStoreError(503, 'Chat storage is not configured.');
+    await syncUserRecord(user, claims.providers?.includes('google') ? 'google' : 'phone');
+    return user;
+  };
+
+  app.get('/chats', async (request, reply) => {
+    const user = await withChatUser(request);
+    return reply.send({ chats: await chats.listChats(user.id) });
+  });
+
+  app.post('/chats', { bodyLimit: 64 * 1024 }, async (request, reply) => {
+    const user = await withChatUser(request);
+    const body = request.body && typeof request.body === 'object' ? (request.body as Record<string, unknown>) : {};
+    const title = typeof body.title === 'string' ? body.title : undefined;
+    const chat = await chats.createChat(user.id, { title });
+    return reply.status(201).send({ chat });
+  });
+
+  app.get('/chats/:id', async (request, reply) => {
+    const user = await withChatUser(request);
+    const { id } = request.params as { id: string };
+    const chat = await chats.getChat(user.id, id);
+    const messages = await chats.listMessages(user.id, chat.id);
+    return reply.send({ chat, messages });
+  });
+
+  app.patch('/chats/:id', { bodyLimit: 64 * 1024 }, async (request, reply) => {
+    const user = await withChatUser(request);
+    const { id } = request.params as { id: string };
+    const body = objectBody(request);
+    const patch: { title?: string; archived?: boolean } = {};
+    if (typeof body.title === 'string') {
+      const title = body.title.trim().slice(0, 80);
+      if (!title) throw bad('invalid_title', 'Send a chat title.');
+      patch.title = title;
+    }
+    if (typeof body.archived === 'boolean') patch.archived = body.archived;
+    if (!Object.keys(patch).length) throw bad('nothing_to_change', 'Send a title or an archived flag.');
+    return reply.send({ chat: await chats.renameChat(user.id, id, patch) });
+  });
+
+  app.delete('/chats/:id', async (request, reply) => {
+    const user = await withChatUser(request);
+    const { id } = request.params as { id: string };
+    const chat = await chats.getChat(user.id, id);
+    await chats.deleteChat(user.id, chat.id);
+    return reply.send({ ok: true });
+  });
+
+  app.post('/chats/:id/messages', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+    const user = await withChatUser(request);
+    const { id } = request.params as { id: string };
+    const body = objectBody(request);
+    const role = body.role === 'assistant' ? 'assistant' : body.role === 'user' ? 'user' : null;
+    if (!role) throw bad('invalid_role', '"role" must be "user" or "assistant".');
+    if (typeof body.content !== 'string') throw bad('invalid_content', '"content" is required.');
+    if (body.content.length > 200_000) throw bad('content_too_long', 'That message is too long.');
+    const meta = body.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? (body.meta as Record<string, unknown>) : {};
+    const messageId = typeof body.id === 'string' && body.id.trim() ? body.id.trim().slice(0, 80) : undefined;
+    const createdAt = typeof body.createdAt === 'string' && !Number.isNaN(Date.parse(body.createdAt)) ? body.createdAt : undefined;
+    const saved = await chats.appendMessage(user.id, id, { id: messageId, role, content: body.content, meta, createdAt });
+    const chat = await chats.findChat(user.id, id);
+    return reply.status(201).send({ message: saved.message, chat });
   });
 
   // ---- Connectors ----

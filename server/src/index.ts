@@ -61,8 +61,10 @@ app.listen({ port: env.port, host: '0.0.0.0' })
     console.log(`Telegram mode: ${env.telegramMode}${env.telegramMode === 'dev' ? ' (codes are printed to this log)' : ''}`);
     if (env.telegramMode === 'bot') console.log(`Bot link base: https://t.me/${env.telegramBotUsername}?start=<token>`);
     if (!env.googleClientIds.length) console.warn('GOOGLE_CLIENT_IDS is empty: /auth/google will answer 501.');
-    if (!env.supabaseUrl || !env.supabaseServiceRoleKey || !env.supabaseJwtSecret) {
+    if (!env.supabaseUrl || !env.supabaseServiceRoleKey) {
       console.warn('Supabase values are incomplete: sign in works, but chats will not sync.');
+    } else {
+      console.log('Supabase chat storage is configured.');
     }
     const connectors = Object.entries(env.oauth).filter(([, c]) => c.clientId && c.clientSecret).map(([id]) => id);
     console.log(`OAuth connectors ready: ${connectors.length ? connectors.join(', ') : 'none'}`);
