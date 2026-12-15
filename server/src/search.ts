@@ -148,10 +148,19 @@ const VARIANTS: Record<string, string[]> = {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+const matchOne = (text: string, value: string): boolean => new RegExp(`(^|[^a-z0-9])${escapeRegExp(value)}`, 'i').test(text);
+
+/** True when the page names the term, in any of its forms. */
 const hasTerm = (text: string, term: string): boolean => {
   const list = VARIANTS[term] ?? [term];
-  return list.some(v => new RegExp(`(^|[^a-z0-9])${escapeRegExp(v)}`, 'i').test(text));
+  return list.some(v => matchOne(text, v));
 };
+
+/** True when the page names the exact word of the question. */
+const hasExactTerm = (text: string, term: string): boolean => matchOne(text, term);
+
+/** Pages about a different kind of thing (a game, a film) are not about the question. */
+const OFF_TOPIC = /\b(video game|game|film|movie|song|album|disambiguation|dictionary|definition|meaning|wiktionary|lyrics)\b/i;
 
 /** The entities a page must contain to speak about the question. */
 export function keyTerms(question: string): string[] {
@@ -164,17 +173,25 @@ export function keyTerms(question: string): string[] {
  * question: it misses a key entity, or only shares an unrelated word.
  */
 export function scorePage(question: string, page: { title?: string; snippet?: string; text?: string }): number {
-  const text = `${page.title || ''} ${page.snippet || ''} ${page.text || ''}`.toLowerCase();
+  const title = `${page.title || ''}`;
+  const text = `${title} ${page.snippet || ''} ${page.text || ''}`.toLowerCase();
   const terms = keyTerms(question);
   if (!terms.length) return questionWords(question).some(word => text.includes(word)) ? 1 : 0;
+  // A page about a game, film or dictionary word is not about the question.
+  const offTopic = OFF_TOPIC.exec(title)?.[0];
+  if (offTopic && !new RegExp(`\\b${escapeRegExp(offTopic)}\\b`, 'i').test(question)) return 0;
   let matched = 0;
-  for (const term of terms) if (hasTerm(text, term)) matched++;
+  let exact = 0;
+  for (const term of terms) {
+    if (hasTerm(text, term)) matched++;
+    if (hasExactTerm(text, term)) exact++;
+  }
   if (matched < terms.length) return 0;
-  const title = `${page.title || ''}`.toLowerCase();
-  const inTitle = terms.every(term => hasTerm(title, term));
+  const lowerTitle = title.toLowerCase();
+  const inTitle = terms.every(term => hasExactTerm(lowerTitle, term));
   const extra = questionWords(question).filter(word => !terms.includes(word));
   const bonus = extra.filter(word => hasTerm(text, word)).length;
-  return matched + bonus * 0.25 + (inTitle ? 0.5 : 0);
+  return matched + exact * 0.3 + bonus * 0.5 + (inTitle ? 0.5 : 0);
 }
 
 /** True when a page speaks about the question, not something else. */
@@ -417,7 +434,10 @@ function textAround(html: string, terms: string[], max = 1500): string {
   }
   if (at < 0) return clean.slice(0, max).trim();
   const start = Math.max(0, at - 350);
-  return clean.slice(start, start + max).trim();
+  const window = clean.slice(start, start + max).trim();
+  // Long articles often end with the latest news; keep the tail too.
+  if (clean.length > start + max + 200) return `${window} … ${clean.slice(-450).trim()}`;
+  return window;
 }
 
 /** The readable text of one page, cut short for the answer prompt. */
@@ -533,7 +553,15 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   for (const page of free) add(page);
 
   scored.sort((a, b) => b.score - a.score || (b.page.priority ?? 0) - (a.page.priority ?? 0));
-  const ranked = scored.slice(0, 6).map(item => item.page);
+  // When enough pages name every key term exactly, leave out pages that only
+  // match a related form (for example "French Polynesia" for "France").
+  const whole = (page: FoundPage) => {
+    const text = `${page.title} ${page.snippet} ${page.text || ''}`.toLowerCase();
+    return terms.every(term => hasExactTerm(text, term));
+  };
+  const exactPages = scored.filter(item => whole(item.page));
+  const chosen = exactPages.length >= 3 ? exactPages : scored;
+  const ranked = chosen.slice(0, 6).map(item => item.page);
   if (!ranked.length) return null;
 
   // Read the best pages for real text: the model gets text, not just links.
@@ -557,7 +585,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   }
   const filled: FoundPage[] = ranked.map(page => {
     const text = byUrl.get(page.url);
-    const body = text ? text.slice(0, 1500) : (page.snippet || page.text || page.title);
+    const body = text ? text.slice(0, 1900) : (page.snippet || page.text || page.title);
     return { ...page, text: body };
   });
   for (const page of filled) {
@@ -574,6 +602,7 @@ export function searchInstruction(question: string, result: SearchResult): strin
   return [
     `Live web pages for the question "${question}" are below.`,
     'Answer from these pages. Give the answer directly in the first sentence.',
+    'When the question asks about the last, latest or today, answer about the most recent event or date the pages name, not an older one.',
     'If the pages do not contain the answer, use your own knowledge and say plainly that the answer comes from your own knowledge, not from the pages.',
     'Never reply that you could not find the answer. Never leave the answer empty.',
     'Name the source you used in a short phrase in brackets, like (formula1.com). Do not list links; the app shows them.',
