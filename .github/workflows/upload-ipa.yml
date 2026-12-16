@@ -30,4 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload zen-test-build "ipa/Zen.ipa#Zen-unsigned-1.0.0.ipa" --clobber --repo "${GITHUB_REPOSITORY}"
+          gh release upload zen-test-build "ipa/Zen.ipa" --clobber --repo "${GITHUB_REPOSITORY}"
+          ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/475019522/assets" --jq '.[] | select(.name=="Zen.ipa") | .id' | head -1)
+          test -n "$ID"
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/assets/${ID}" -f name="Zen-unsigned-1.0.0.ipa" --jq '.name' 
