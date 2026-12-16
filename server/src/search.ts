@@ -808,6 +808,8 @@ export type AnswerOptions = {
   contents: GeminiContent[];
   /** The user's question, used for the search. */
   question: string;
+  /** What this account's memory says, as guidance for the model. Empty when there is none. */
+  memory?: string;
   /** Writes one server-sent event to the app. */
   send: (event: ChatEvent) => void;
   signal?: AbortSignal;
@@ -863,11 +865,15 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     }
   }
 
+  // The account's memory goes into every answer and every build prompt. The
+  // build prompt says it again, so the current request always wins over a memory.
+  const memoryBlock = options.memory ? `\n\n${options.memory}` : '';
+  const buildMemoryRule = options.memory ? ' If anything above from memory disagrees with this request, this request wins; build exactly what the request asks for.' : '';
   const instruction = build
-    ? `${systemPrompt(options.name)} ${buildInstruction(question)}`
+    ? `${systemPrompt(options.name)}${memoryBlock}\n\n${buildInstruction(question)}${buildMemoryRule}`
     : found
-      ? `${systemPrompt(options.name)} ${searchInstruction(question, found)}`
-      : systemPrompt(options.name);
+      ? `${systemPrompt(options.name)}${memoryBlock}\n\n${searchInstruction(question, found)}`
+      : `${systemPrompt(options.name)}${memoryBlock}`;
 
   let sent = 0;
   let answer = '';

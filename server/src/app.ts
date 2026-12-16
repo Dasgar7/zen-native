@@ -15,6 +15,8 @@ import { authorizeUrl, exchangeCode, pkcePair, providerConfig, signState, verify
 import { buildContents, type ChatMessageInput, type ChatMode } from './chat.js';
 import { answerWithSearch, lastUserQuestion } from './search.js';
 import { ChatStore, ChatStoreError, isChatId } from './chats.js';
+import { MemoryStore, MemoryError } from './memorystore.js';
+import { memoryFromCorrection, memoryFromFeedback, memoryGuidance, memoryLine } from './memory.js';
 
 export type BuildOptions = {
   env: Env;
@@ -27,6 +29,8 @@ export type BuildOptions = {
   connectors?: ConnectorStore;
   /** Chats and messages in Supabase. Tests pass a fake; production uses the env values. */
   chats?: ChatStore;
+  /** Per-account memories in Supabase. Tests pass a fake; production uses the env values. */
+  memory?: MemoryStore;
   /** Lets the webhook path ask for a name and a photo too. */
   profile?: BotProfileApi;
   now?: () => number;
@@ -107,6 +111,10 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     env.supabaseUrl && env.supabaseServiceRoleKey ? { url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey } : null,
     (message: string) => log.warn(message),
   );
+  const memory = options.memory ?? new MemoryStore(
+    env.supabaseUrl && env.supabaseServiceRoleKey ? { url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey } : null,
+    (message: string) => log.warn(message),
+  );
   const codes = options.codes ?? new PhoneCodeService({
     mode: env.telegramMode,
     botUsername: env.telegramBotUsername,
@@ -173,6 +181,11 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       return reply.status(unavailable ? 503 : error.status).send({
         error: { code: unavailable ? 'chat_store_unavailable' : 'invalid_request', message: unavailable ? 'Chat history is not available right now.' : error.message },
       });
+    }
+    if (error instanceof MemoryError) {
+      if (error.status === 404) return reply.status(404).send({ error: { code: 'not_found', message: 'Memory not found.' } });
+      log.warn(`Memory storage error: ${error.message}`);
+      return reply.status(503).send({ error: { code: 'memory_unavailable', message: 'Memory is not available right now.' } });
     }
     // Fastify's own client errors (for example an empty body with a JSON type) keep their 4xx status.
     const fastifyStatus = (error as { statusCode?: number }).statusCode;
@@ -512,7 +525,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     request.raw.on('close', stop);
 
     // Everything the process card needs is kept here and saved with the answer.
-    const captured: { thoughts: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown } = { thoughts: [] };
+    const captured: { thoughts: string[]; memoryUpdates: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown } = { thoughts: [], memoryUpdates: [] };
     let answer = '';
     let firstTextAt = 0;
     const send = (event: Record<string, unknown>) => {
@@ -524,6 +537,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
           }
           break;
         case 'thought': if (typeof event.text === 'string' && captured.thoughts.length < 12) captured.thoughts.push(event.text); break;
+        case 'memory': if (typeof event.line === 'string' && captured.memoryUpdates.length < 6) captured.memoryUpdates.push(event.line); break;
         case 'found': if (Array.isArray(event.items)) captured.found = event.items; break;
         case 'read': if (typeof event.count === 'number') captured.readCount = event.count; break;
         case 'sources': if (Array.isArray(event.items)) captured.sources = event.items; break;
@@ -537,6 +551,31 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       raw.end();
       request.raw.off('close', stop);
     };
+    // ---- Memory: learn from a clear correction in this message, then load the account's memory ----
+    let memoryContext = '';
+    const provider = claims.providers?.includes('google') ? 'google' as const : 'phone' as const;
+    if (memory.configured) {
+      const lastText = (lastUserQuestion(messages) || userText).trim();
+      const learned = memoryFromCorrection(lastText);
+      if (learned) {
+        try {
+          await syncUserRecord(user, provider);
+          await memory.remember(user.id, learned);
+          send({ type: 'memory', topic: learned.topic, line: memoryLine(learned.topic), text: learned.text });
+        } catch (err) {
+          log.warn(`Memory save failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      try {
+        const rows = await memory.list(user.id);
+        if (rows.length) {
+          memoryContext = memoryGuidance(rows);
+          send({ type: 'memory-loaded', count: rows.length, topics: [...new Set(rows.map(row => row.topic))] });
+        }
+      } catch (err) {
+        log.warn(`Memory load failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     // The user turn is written while the model works.
     const userSave: Promise<boolean> = chatId && chats.configured && userText.trim()
       ? chats.appendMessage(user.id, chatId, { id: userMessageId, role: 'user', content: userText, meta: { mode } }).then(() => true, err => {
@@ -553,6 +592,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
         name: user.name,
         contents,
         question: lastUserQuestion(messages),
+        memory: memoryContext,
         signal: controller.signal,
         fetchImpl: options.geminiFetch,
         send,
@@ -578,6 +618,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
           if (captured.readCount !== undefined) meta.readCount = captured.readCount;
           if (captured.searchNote) meta.searchNote = captured.searchNote;
           if (captured.html) meta.html = captured.html;
+          if (captured.memoryUpdates.length) meta.memoryUpdates = captured.memoryUpdates;
           try {
             await chats.appendMessage(user.id, chatId, { id: assistantMessageId, role: 'assistant', content: answer.trim(), meta });
             assistantSaved = true;
@@ -661,6 +702,53 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const saved = await chats.appendMessage(user.id, id, { id: messageId, role, content: body.content, meta, createdAt });
     const chat = await chats.findChat(user.id, id);
     return reply.status(201).send({ message: saved.message, chat });
+  });
+
+  // ---- Memory (per-account preferences learned from reactions and corrections) ----
+  const withMemoryUser = async (request: FastifyRequest): Promise<{ user: UserRecord; provider: 'phone' | 'google' }> => {
+    const claims = await bearer(request);
+    const user = await restoreUser(claims);
+    const provider = claims.providers?.includes('google') ? 'google' as const : 'phone' as const;
+    await syncUserRecord(user, provider);
+    return { user, provider };
+  };
+
+  app.get('/memory', async (request, reply) => {
+    const { user } = await withMemoryUser(request);
+    if (!memory.configured) throw new ApiError(503, 'memory_unavailable', 'Memory is not available right now.');
+    const memories = await memory.list(user.id, 50).catch(err => {
+      log.warn(`Memory list failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ApiError(503, 'memory_unavailable', 'Memory is not available right now.');
+    });
+    return reply.send({ memories, guidance: memoryGuidance(memories) });
+  });
+
+  // A like or dislike with the optional feedback text. One clear preference becomes one memory.
+  app.post('/memory/feedback', { bodyLimit: 64 * 1024 }, async (request, reply) => {
+    const { user } = await withMemoryUser(request);
+    const body = objectBody(request);
+    const verdict = body.verdict === 'like' || body.verdict === 'dislike' ? body.verdict : null;
+    const kind = body.kind === 'feedback' ? 'feedback' : undefined;
+    if (!verdict && !kind) throw bad('invalid_verdict', '"verdict" must be "like" or "dislike".');
+    const feedback = typeof body.feedback === 'string' ? body.feedback.slice(0, 600) : '';
+    const draft = memoryFromFeedback({ verdict: verdict || 'dislike', feedback, ...(kind ? { kind } : {}) });
+    if (!draft) return reply.send({ saved: false, reason: 'no_clear_preference' });
+    if (!memory.configured) return reply.send({ saved: false, reason: 'memory_unavailable' });
+    try {
+      const result = await memory.remember(user.id, draft);
+      return reply.send({ saved: true, updated: result.updated, topic: draft.topic, line: memoryLine(draft.topic), memory: result.memory });
+    } catch (err) {
+      log.warn(`Memory save failed: ${err instanceof Error ? err.message : String(err)}`);
+      return reply.send({ saved: false, reason: 'memory_unavailable' });
+    }
+  });
+
+  app.delete('/memory/:id', async (request, reply) => {
+    const { user } = await withMemoryUser(request);
+    if (!memory.configured) throw new ApiError(503, 'memory_unavailable', 'Memory is not available right now.');
+    const { id } = request.params as { id: string };
+    await memory.remove(user.id, id);
+    return reply.send({ ok: true });
   });
 
   // ---- Connectors ----
