@@ -79,12 +79,32 @@ const FOLLOW_UP = /^(say|repeat|continue|translate|write|make|draw|summari[sz]e|
 /** True when live search is configured on this server. */
 export const searchEnabled = () => Boolean((process.env.GNX_SEARCH_URL || '').trim());
 
+/** True when the user asks for a written prompt, not for the thing itself. */
+export function isPromptRequest(question: string): boolean {
+  const q = question.trim().toLowerCase();
+  if (!q) return false;
+  return /\b(write|give|make|create|send|generate|show|need|want)\b[^.?!]{0,30}\bprompt\b/.test(q)
+    || /\bprompt\b\s+(to|for|that|which)\b/.test(q)
+    || /^\s*(a |the )?prompt\b/.test(q);
+}
+
+/** True when the user wants a Tampermonkey / Greasemonkey userscript or a mod for a real site. */
+export function isUserscriptRequest(question: string): boolean {
+  const q = question.trim().toLowerCase();
+  if (!q) return false;
+  const names = /\b(tampermonkey|greasemonkey|violentmonkey|userscript|user script|userscripts|mod script)\b/.test(q);
+  const modFor = /\b(mod|addon|add-on|extension script|script)\b[^.?!]{0,40}\b(for|on|to)\b[^.?!]{0,30}\b(instagram|youtube|tiktok|twitter|x\.com|facebook|reddit|discord|whatsapp|telegram|spotify|twitch|google|chrome|website|site|web)\b/.test(q);
+  const modWord = /\b(mod|script)\b[^.?!]{0,25}\b(for|to)\b[^.?!]{0,25}\b(instagram|youtube|tiktok|twitter|facebook|reddit|whatsapp|spotify|twitch)\b/.test(q);
+  return names || modFor || modWord;
+}
+
 /** True when the user asks Zen to build something: code, a game, a page, an app. */
 export function isBuildRequest(question: string): boolean {
   const q = question.trim();
   if (!q || q.length > 600) return false;
+  if (isPromptRequest(q) || isUserscriptRequest(q)) return false;
   const verb = /\b(build|make|create|code|program|write|develop|implement|design|generate)\b/i.test(q);
-  const thing = /\b(app|game|site|website|web ?page|html|clone|script|program|tool|calculator|clock|timer|todo|dashboard|landing|page|form|editor|player|quiz|snake|tetris|pong|chess|minecraft|flappy|bot|component|function|interface)\b/i.test(q);
+  const thing = /\b(app|game|site|website|web ?page|html|clone|script|program|tool|calculator|clock|timer|todo|dashboard|landing|page|form|editor|player|quiz|snake|tetris|pong|chess|minecraft|flappy|bot|component|function|interface|shooter|platformer|runner|puzzle|car|tank|plane|3d)\b/i.test(q);
   return verb && thing;
 }
 
@@ -95,8 +115,8 @@ export function needsSearch(question: string): boolean {
   if (text.split(/\s+/).length < 3) return false;
   if (SOCIAL.test(text)) return false;
   if (FOLLOW_UP.test(text)) return false;
-  // A build request is written, not searched.
-  if (isBuildRequest(text)) return false;
+  // Build, prompt and userscript requests are written, not searched.
+  if (isBuildRequest(text) || isPromptRequest(text) || isUserscriptRequest(text)) return false;
   // Dasgar, Genex and Zen are known here; the open web knows nothing of them.
   if (/\b(dasgar|genex|gnx smith|zen app)\b/i.test(text)) return false;
   return true;
@@ -627,14 +647,37 @@ export function searchInstruction(question: string, result: SearchResult): strin
   ].join('\n');
 }
 
+/** The instruction for a prompt request: write the prompt text, never the game or code. */
+export function promptInstruction(question: string): string {
+  return [
+    `The user asked: "${question}".`,
+    'The user wants a PROMPT they can give to an AI builder. Do NOT build the game or app. Do NOT write code or HTML.',
+    'Write one strong, ready-to-paste prompt in one fenced ```text code block. It must be complete and specific: the goal, the look, the controls, the screens, the rules, sound, and mobile support where it fits.',
+    'Before the block, a short line of one sentence. After the block, nothing else.',
+  ].join('\n');
+}
+
+/** The instruction for a Tampermonkey / Greasemonkey userscript request. */
+export function userscriptInstruction(question: string): string {
+  return [
+    `The user asked: "${question}".`,
+    'This is a request for a real userscript that runs in the user\'s browser on the real website. Never make a clone or a new site.',
+    'Write one complete Tampermonkey / Violentmonkey / Greasemonkey userscript in one ```javascript code block.',
+    'It must start with the real metadata header: // ==UserScript==, then @name, @namespace, @version, @description, @match (the real site URLs), @grant, @run-at document-idle, and // ==/UserScript==.',
+    'Use the real page DOM selectors and MutationObserver where the site is a single-page app. Use GM_addStyle or GM_setValue / GM_getValue only when @grant names them. Add a small on-page button or panel to turn it on and off when useful.',
+    'Do not use placeholder selectors like .example if a real one is likely; explain in one line after the code how to install it: open Tampermonkey, create a new script, paste, save, then reload the site.',
+  ].join('\n');
+}
+
 /** The instruction for a build request: write the working thing as one HTML file. */
 export function buildInstruction(question: string): string {
   return [
     `The user asked: "${question}".`,
-    'This is a build request. Build it now: write the complete, working result in your answer. Do not search the web and do not talk about how to build it.',
+    'This is a build request. Build it now: write the complete, working result in your answer. Do not search the web and do not talk about how to build it. Never say you cannot.',
     'Put one complete HTML file in a single ```html code block: all CSS in a <style> tag and all JS in a <script> tag, with no outside files, no CDN and no build step. It must open and run as is.',
-    'Make it real and fun to use: a clear title, working controls and logic, a score or state counter where it fits, and a restart button. Do not leave placeholder or TODO code.',
-    'Keep it tidy, under about 500 lines. After the code block, add one short sentence that says how to play or use it.',
+    'If it is a game, make it a real, fun, complete game: 3D or richly drawn 2D graphics with lighting, shadows, textures and animation, real sound with Web Audio, a main menu, pause, restart, score or state, and controls for both desktop (keyboard and mouse) and mobile (on-screen touch buttons or joystick).',
+    'Make it real and polished: a clear title, working controls and logic, a score or state counter where it fits, and a restart button. Do not leave placeholder or TODO code and do not stop halfway.',
+    'Keep it tidy and finish every part. After the code block, add one short sentence that says how to play or use it.',
   ].join('\n');
 }
 
@@ -827,13 +870,16 @@ export type AnswerOptions = {
  */
 export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   const question = options.question.trim();
-  const build = isBuildRequest(question);
+  const prompt = isPromptRequest(question);
+  const userscript = !prompt && isUserscriptRequest(question);
+  const build = !prompt && !userscript && isBuildRequest(question);
+  const writing = build || prompt || userscript;
   const doFetch = options.fetchImpl ?? fetch;
   let found: SearchResult | null = null;
   let statusText = '';
 
-  if (build) {
-    statusText = await writeStatus(question, options.apiKey, doFetch, true);
+  if (writing) {
+    statusText = prompt ? 'Writing your prompt' : userscript ? 'Writing your userscript' : await writeStatus(question, options.apiKey, doFetch, true);
   } else if (needsSearch(question) && searchEnabled()) {
     const [result, line] = await Promise.all([
       liveSearch(question, doFetch).catch(() => null),
@@ -843,7 +889,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     if (found) statusText = line || 'Searching the web';
   }
 
-  if (build) {
+  if (writing) {
     options.send({ type: 'status', text: statusText });
   } else if (found) {
     options.send({ type: 'status', text: statusText });
@@ -869,7 +915,11 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   // build prompt says it again, so the current request always wins over a memory.
   const memoryBlock = options.memory ? `\n\n${options.memory}` : '';
   const buildMemoryRule = options.memory ? ' If anything above from memory disagrees with this request, this request wins; build exactly what the request asks for.' : '';
-  const instruction = build
+  const instruction = prompt
+    ? `${systemPrompt(options.name)}${memoryBlock}\n\n${promptInstruction(question)}`
+    : userscript
+      ? `${systemPrompt(options.name)}${memoryBlock}\n\n${userscriptInstruction(question)}`
+      : build
     ? `${systemPrompt(options.name)}${memoryBlock}\n\n${buildInstruction(question)}${buildMemoryRule}`
     : found
       ? `${systemPrompt(options.name)}${memoryBlock}\n\n${searchInstruction(question, found)}`
@@ -899,6 +949,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
           signal: options.signal,
           fetchImpl: options.fetchImpl,
           onDelta,
+          maxTokens: build ? 8192 : undefined,
         });
       }
       // The model answered with text: done.
@@ -916,7 +967,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     options.send({ type: 'error', errorText: 'Zen could not answer. Please try again.' });
     return;
   }
-  const file = htmlFromAnswer(answer);
+  const file = build ? htmlFromAnswer(answer) : null;
   if (file) options.send({ type: 'file', name: file.name, title: file.title, content: file.content });
   if (found && found.sources.length) {
     options.send({ type: 'sources', items: found.sources });

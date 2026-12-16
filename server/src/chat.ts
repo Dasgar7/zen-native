@@ -35,6 +35,7 @@ export function systemPrompt(name?: string): string {
     'Talk like a warm, quick friend. Use natural sentences, contractions and plain words. No filler, no "As an AI", never restate the question, no lists unless the task needs steps.',
     'Answer short and clear, and always finish the thought.',
     'Never answer "I do not know" or ask for more context when the question is factual. Say what you know, and be honest about it. If you truly have nothing, say in one line that live search is coming to Zen.',
+    'Never say you cannot do something. If Dasgar asks for code, a game, a prompt, a userscript, a file, a video or an edit, do it or give the closest complete working result now.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
@@ -91,6 +92,8 @@ export type StreamOptions = {
   fetchImpl?: typeof fetch;
   /** Our own OpenAI-compatible server; overrides Gemini when set. */
   smithUrl?: string;
+  /** Long answers, like a full HTML game, need more room. */
+  maxTokens?: number;
 };
 
 /**
@@ -122,6 +125,7 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
       onDelta,
       signal: options.signal,
       doFetch,
+      maxTokens: options.maxTokens,
     });
 
   let answer = '';
@@ -169,6 +173,7 @@ async function streamGeminiOnce(options: {
   onDelta: (text: string) => void;
   signal?: AbortSignal;
   doFetch: typeof fetch;
+  maxTokens?: number;
 }): Promise<void> {
   const res = await options.doFetch(geminiUrl(CHAT_MODELS[options.mode], options.apiKey), {
     method: 'POST',
@@ -177,6 +182,7 @@ async function streamGeminiOnce(options: {
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: options.systemInstruction }] },
       contents: options.contents,
+      ...(options.maxTokens ? { generationConfig: { maxOutputTokens: options.maxTokens } } : {}),
     }),
     signal: options.signal,
   });

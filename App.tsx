@@ -18,7 +18,7 @@ import { PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type ChatMessage, type Source } from './src/chat';
 import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
 import { SourceBubbles, SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
-import { BareButton, RoundButton, SendButton } from './src/BarButtons';
+import { BareButton, GlassBackdrop, RoundButton, SendButton } from './src/BarButtons';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
 import { ThoughtCard } from './src/ThoughtCard';
 import { cacheAvatar, loadAvatar } from './src/avatar';
@@ -106,6 +106,13 @@ function GlassCircle({ size, label, onPress, children, style }: {
       </BlurView>
     </Pressable>
   );
+}
+
+
+/** Drop the HTML code fence from the chat text when the live card shows it. */
+function withoutHtmlBlock(text: string, content: string) {
+  const head = content.slice(0, 60);
+  return text.replace(/```(?:html|HTML)?[ \t]*\n?[\s\S]*?```/g, block => (head && block.includes(head) ? '' : block)).trim();
 }
 
 /** Demo answer for the screenshot build only (preview session, no server). */
@@ -1047,9 +1054,9 @@ function ZenApp({ session }: { session: Session }) {
           <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
         ) : null}
         {item.sources.length ? <SourceBubbles items={item.sources} /> : null}
-        <Markdown text={item.text} color="#F4F4F5" />
+        <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
         {item.html ? (
-          <HtmlCard file={item.html} token={session.token} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
+          <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
         ) : null}
         {!streaming && !item.error ? (
           <View style={styles.actions}>
@@ -1163,7 +1170,7 @@ function ZenApp({ session }: { session: Session }) {
             <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
               {/* Same glass as the sidebar search button, so all three match. */}
               <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
-                <MenuGlyph size={22} />
+                <MenuGlyph size={25} />
               </GlassCircleButton>
               <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
               <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
@@ -1221,30 +1228,18 @@ function ZenApp({ session }: { session: Session }) {
                       }}
                       style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
-                      {/* Soft glass: real blur, a light wash, a top sheen and a hairline edge. */}
-                      <BlurView pointerEvents="none" tint="dark" intensity={55} style={[StyleSheet.absoluteFill, { borderRadius: 30 }]} />
-                      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.bar === '#FFFFFF' ? 'rgba(255,255,255,0.5)' : 'rgba(22,22,24,0.36)' }]} />
-                      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={barWidth} height={120}>
-                        <Defs>
-                          <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
-                            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.16} />
-                            <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.03} />
-                            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
-                          </LinearGradient>
-                        </Defs>
-                        <Rect x={0} y={0} width={barWidth} height={120} fill="url(#zenBarSheen)" />
-                      </Svg>
+                      {/* Real glass: Liquid Glass on iOS 26+, real blur with a light wash below it. */}
+                      <GlassBackdrop radius={30} light={c.bar === '#FFFFFF'} />
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
                         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
-                          <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,22,0.42)' }]} />
                           <WinterSurface
                             width={barWidth}
                             height={grownBar}
                             radius={30}
                             spin={winterSpin}
                             reduce={reduceMotion}
-                            base="rgba(8,14,22,0.42)"
+                            base="transparent"
                           />
                         </Animated.View>
                       ) : null}

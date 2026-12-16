@@ -1,31 +1,35 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import Svg, { Path, Rect } from 'react-native-svg';
 
 /** The brand green: the send button when there is text to send. */
 export const SEND_GREEN = '#0DB14B';
 
-/** The soft glass layers shared by every bar button: blur, wash, top sheen, hairline edge. */
-function GlassLayers({ size, radius, tint, sheenId }: { size: number; radius: number; tint?: string; sheenId: string }) {
+const isIOS = Platform.OS === 'ios';
+export const nativeGlass = isIOS && (() => { try { return isLiquidGlassAvailable(); } catch { return false; } })();
+
+/**
+ * The glass behind the bar and its round buttons.
+ * On iOS 26+ this is Apple's real Liquid Glass. On older iOS it is a real
+ * blur with only a very light wash, so what sits behind the bar shows through.
+ */
+export function GlassBackdrop({ radius, interactive, light }: { radius: number; interactive?: boolean; light?: boolean }) {
+  const shape = { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0, borderRadius: radius };
+  if (nativeGlass) {
+    return <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive={interactive} style={shape} pointerEvents="none" />;
+  }
   return (
     <>
-      <BlurView pointerEvents="none" tint="dark" intensity={55} style={[StyleSheet.absoluteFill, { borderRadius: radius }]} />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: tint || 'rgba(22,22,24,0.34)' }]} />
-      <Svg pointerEvents="none" style={StyleSheet.absoluteFill} width={size} height={size}>
-        <Defs>
-          <LinearGradient id={sheenId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
-            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
-          </LinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={size} height={size} fill={`url(#${sheenId})`} />
-      </Svg>
+      <BlurView pointerEvents="none" tint={light ? 'light' : 'dark'} intensity={38} style={shape} />
+      <View pointerEvents="none" style={[shape, { backgroundColor: light ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.07)' }]} />
+      <View pointerEvents="none" style={[shape, styles.rim]} />
     </>
   );
 }
 
-/** A round glass button (the short bar). */
+/** A round glass button (the closed bar). Fixed square frame so it always stays a clean circle. */
 export function RoundButton({ size = 40, label, onPress, children }: {
   size?: number; label: string; onPress: () => void; children: React.ReactNode;
 }) {
@@ -36,28 +40,26 @@ export function RoundButton({ size = 40, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={6}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.65 }]}
+      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.65 }]}
     >
-      <GlassLayers size={size} radius={radius} sheenId="zenRoundSheen" />
+      <GlassBackdrop radius={radius} interactive />
       {children}
     </Pressable>
   );
 }
 
-/** The same glass button without a hard circle (the tall bar button). */
+/** Plain icon button with no circle and no glass (the open tall bar). */
 export function BareButton({ size = 44, label, onPress, children }: {
   size?: number; label: string; onPress: () => void; children: React.ReactNode;
 }) {
-  const radius = size / 2;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.6 }]}
+      style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.55 : 1 }]}
     >
-      <GlassLayers size={size} radius={radius} sheenId="zenBareSheen" />
       {children}
     </Pressable>
   );
@@ -92,44 +94,42 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 }
 
 /**
- * The round glass button at the right edge of the bar.
- *
- * With text it is a filled green glass send button. Empty, it is quiet glass
- * with the voice glyph, or a faint green ring while the tall bar waits for a word.
+ * The button at the right edge of the bar.
+ * Empty in the closed bar: round glass with the voice bars.
+ * With text: solid logo green. In the open tall bar empty: a plain icon, no fill.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
   const radius = size / 2;
-  const ring = !hasText && !busy && tall;
-  const tint = busy ? 'rgba(58,58,63,0.85)' : hasText ? 'rgba(13,177,75,0.92)' : tall ? 'rgba(22,22,24,0.28)' : 'rgba(22,22,24,0.34)';
+  const solid = busy || hasText;
+  const plain = tall && !solid;
+  const arrowColor = hasText ? '#FFFFFF' : tall ? 'rgba(244,244,245,0.55)' : '#0DB14B';
   return (
     <Pressable
       onPress={busy ? onStop : onPress}
       accessibilityRole="button"
-      accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : 'Voice mode'}
+      accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
       hitSlop={8}
       style={({ pressed }) => [
-        {
-          width: size, height: size, borderRadius: radius, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
-          borderWidth: ring ? 1.5 : StyleSheet.hairlineWidth,
-          borderColor: ring ? 'rgba(13,177,75,0.55)' : 'rgba(255,255,255,0.2)',
-        },
+        { width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+        solid && { backgroundColor: busy ? '#3A3A3F' : SEND_GREEN },
+        !plain && !solid && { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
         pressed && { opacity: 0.7 },
       ]}
     >
-      <GlassLayers size={size} radius={radius} tint={tint} sheenId="zenSendSheen" />
+      {!solid && !plain ? <GlassBackdrop radius={radius} interactive /> : null}
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
       ) : hasText ? (
         <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
-      ) : tall ? (
-        <SendArrow size={Math.round(size * 0.5)} color="rgba(13,177,75,0.75)" />
       ) : (
-        <VoiceGlyph size={Math.round(size * 0.55)} color="#F4F4F5" />
+        <SendArrow size={Math.round(size * 0.5)} color={arrowColor} />
       )}
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({});
+const styles = StyleSheet.create({
+  rim: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
+});
