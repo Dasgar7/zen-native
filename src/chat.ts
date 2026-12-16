@@ -32,6 +32,8 @@ export type ChatMessage = {
   thoughtSeconds?: number;
   /** A full HTML page from the answer, for the preview card. */
   html?: HtmlFile;
+  /** "Updating memory… <topic>" lines shown in the process block. */
+  memoryUpdates?: string[];
 };
 
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -70,6 +72,8 @@ type Handlers = {
   onRead?: (count: number) => void;
   /** True when the server saved both turns of this exchange. */
   onSaved?: (saved: boolean) => void;
+  /** A memory line from the process block, e.g. "Updating memory… your game graphics taste". */
+  onMemory?: (line: string, topic: string) => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
@@ -163,6 +167,11 @@ export async function streamChat(opts: {
           }
           break;
         case 'saved': opts.onSaved?.(Boolean(ev.saved)); break;
+        case 'memory':
+          if (typeof ev.topic === 'string') {
+            opts.onMemory?.(typeof ev.line === 'string' && ev.line ? ev.line : `Updating memory… ${ev.topic}`, ev.topic);
+          }
+          break;
         case 'data-upgrade': opts.onUpgrade(); break;
         case 'error': throw new Error(typeof ev.errorText === 'string' ? ev.errorText : 'Zen ran into a problem. Please try again.');
       }

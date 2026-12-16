@@ -58,6 +58,7 @@ export function storedFromMessage(m: ChatMessage, createdAt = new Date().toISOSt
   if (m.readCount !== undefined) meta.readCount = m.readCount;
   if (m.thoughtSeconds !== undefined) meta.thoughtSeconds = m.thoughtSeconds;
   if (m.searchNote) meta.searchNote = m.searchNote;
+  if (m.memoryUpdates?.length) meta.memoryUpdates = m.memoryUpdates;
   if (m.html) meta.html = m.html;
   if (m.image) meta.image = m.image;
   if (m.upgrade) meta.upgrade = true;
@@ -84,6 +85,10 @@ export function messageFromStored(s: StoredMessage): ChatMessage {
   if (typeof meta.readCount === 'number') msg.readCount = meta.readCount;
   if (typeof meta.thoughtSeconds === 'number') msg.thoughtSeconds = meta.thoughtSeconds;
   if (typeof meta.searchNote === 'string' && meta.searchNote) msg.searchNote = meta.searchNote;
+  if (Array.isArray(meta.memoryUpdates)) {
+    const updates = meta.memoryUpdates.filter((x: unknown): x is string => typeof x === 'string' && Boolean(x));
+    if (updates.length) msg.memoryUpdates = updates;
+  }
   if (meta.html && typeof meta.html.content === 'string') msg.html = meta.html as HtmlFile;
   if (meta.image && typeof meta.image === 'object') msg.image = meta.image as ZenImage;
   if (meta.upgrade) msg.upgrade = true;

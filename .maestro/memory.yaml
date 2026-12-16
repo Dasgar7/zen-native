@@ -1,0 +1,29 @@
+appId: ai.zen.app
+---
+# Step 8: open the France chat, then tap the dislike thumb under the answer.
+# The workflow takes the screenshot of the like/dislike row and the open
+# feedback box after this flow.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "Open chats"
+    timeout: 30000
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "France president"
+    timeout: 10000
+- tapOn: "France president"
+- extendedWaitUntil:
+    visible: ".*Emmanuel Macron.*"
+    timeout: 10000
+- waitForAnimationToEnd:
+    timeout: 3000
+- extendedWaitUntil:
+    visible: "Dislike answer"
+    timeout: 5000
+- tapOn: "Dislike answer"
+- extendedWaitUntil:
+    visible: "What should Zen remember?"
+    timeout: 5000
+- waitForAnimationToEnd:
+    timeout: 2000

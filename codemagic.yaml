@@ -187,6 +187,12 @@ workflows:
           flow chats.yaml
           shot shot-10-old-chat.png
 
+          flow memory.yaml
+          shot shot-11-feedback-box.png
+
+          flow memory-send.yaml
+          shot shot-12-memory-line.png
+
           # Any PNG Maestro wrote itself also goes into the artefacts folder.
           find . -name "shot-*.png" -not -path "./node_modules/*" -not -path "./screenshots/*" -exec cp {} "$SHOTS/" \; 2>/dev/null
           echo "--- screenshots ---"

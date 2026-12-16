@@ -1,0 +1,16 @@
+appId: ai.zen.app
+---
+# Step 9: type feedback in the box and send it. In the preview session the app
+# adds the memory line to the answer's process block, as the server does in a
+# live chat. The workflow takes the screenshot after this flow.
+- tapOn: "Feedback"
+- inputText: "not blocky green games"
+- hideKeyboard
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn: "Send feedback"
+- extendedWaitUntil:
+    visible: ".*Updating memory.*"
+    timeout: 5000
+- waitForAnimationToEnd:
+    timeout: 2000

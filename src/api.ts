@@ -162,3 +162,18 @@ export const renameChat = (token: string, id: string, title: string) =>
 
 export const deleteChat = (token: string, id: string) =>
   request<{ ok: boolean }>('DELETE', `/chats/${encodeURIComponent(id)}`, undefined, token, 10_000);
+
+// ---- Memory (what Zen learns about this account from reactions and corrections) ----
+export type FeedbackResult = {
+  saved: boolean;
+  updated?: boolean;
+  topic?: string;
+  line?: string;
+  reason?: string;
+};
+
+/** Send a like or dislike, with the optional feedback text. The server keeps a memory only for a clear preference. */
+export const sendFeedback = (
+  token: string,
+  input: { verdict: 'like' | 'dislike'; feedback?: string; question?: string; answer?: string; chatId?: string; messageId?: string },
+) => request<FeedbackResult>('POST', '/memory/feedback', input as unknown as Record<string, unknown>, token, 12_000);

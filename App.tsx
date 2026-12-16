@@ -35,7 +35,7 @@ import { ImageCard, ImagePendingCard } from './src/ImageCard';
 import { ImageEditor } from './src/editor/ImageEditor';
 import { ImageApiError, generateImage, type ZenImage } from './src/imageapi';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ApiError, createChat, deleteChat, fetchMe, getChat, listChats, renameChat, type Session } from './src/api';
+import { ApiError, createChat, deleteChat, fetchMe, getChat, listChats, renameChat, sendFeedback, type Session } from './src/api';
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
 
@@ -292,6 +292,14 @@ function ZenApp({ session }: { session: Session }) {
   const [voiceOpen, setVoiceOpen] = useState(false);
   /** The HTML page that is open in the viewer. */
   const [viewing, setViewing] = useState<{ id: string; file: HtmlFile } | null>(null);
+  /** The answer whose like/dislike box is open, and what he chose. */
+  const [feedbackFor, setFeedbackFor] = useState<string | null>(null);
+  const [feedbackVerdict, setFeedbackVerdict] = useState<'like' | 'dislike'>('like');
+  const [feedbackText, setFeedbackText] = useState('');
+  const [feedbackSending, setFeedbackSending] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  /** The thumb he tapped for each answer: like or dislike. */
+  const [votes, setVotes] = useState<Record<string, 'like' | 'dislike'>>({});
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -733,6 +741,7 @@ function ZenApp({ session }: { session: Session }) {
         userMessageId: saveChatId ? userMsg.id : undefined,
         assistantMessageId: saveChatId ? assistantId : undefined,
         onSaved: saved => { savedOnServer = saved; },
+        onMemory: line => patch(m => ({ ...m, memoryUpdates: [...(m.memoryUpdates || []), line] })),
         onText: d => {
           if (!d) return;
           if (seconds === undefined) {
@@ -843,6 +852,7 @@ function ZenApp({ session }: { session: Session }) {
         userMessageId: saveChatId ? userMsg.id : undefined,
         assistantMessageId: saveChatId ? assistantId : undefined,
         onSaved: saved => { savedOnServer = saved; },
+        onMemory: line => patch(m => ({ ...m, memoryUpdates: [...(m.memoryUpdates || []), line] })),
         onText: d => { answer += d; patch(m => ({ ...m, text: answer })); },
         onSource: src => patch(m => (m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] })),
         onStatus: t => patch(m => ({ ...m, searchNote: t })),
@@ -932,6 +942,61 @@ function ZenApp({ session }: { session: Session }) {
     setEditing(picture);
   }, []);
 
+  /** Add an "Updating memory…" line to an answer, on screen and in the phone cache. */
+  const addMemoryLine = useCallback((messageId: string, line: string) => {
+    setMessages(list => list.map(m => (m.id === messageId && !(m.memoryUpdates || []).includes(line) ? { ...m, memoryUpdates: [...(m.memoryUpdates || []), line] } : m)));
+    if (PREVIEW_MODE) return;
+    const uid = session.user.id;
+    const chatId = currentId;
+    if (!chatId || chatId.startsWith('local-')) return;
+    void mutateCache(uid, c => {
+      const row = c.messages[chatId]?.find(x => x.id === messageId);
+      if (row) {
+        const old = Array.isArray(row.meta.memoryUpdates) ? row.meta.memoryUpdates as string[] : [];
+        row.meta = { ...row.meta, memoryUpdates: [...old, line] };
+      }
+    }).catch(() => undefined);
+  }, [currentId, session.user.id]);
+
+  /** Send a like or dislike (with or without the feedback text) and show the memory line when Zen saves one. */
+  const sendVote = useCallback(async (item: ChatMessage, verdict: 'like' | 'dislike', withText: boolean) => {
+    tap();
+    const text = withText ? feedbackText.trim() : '';
+    setVotes(v => ({ ...v, [item.id]: verdict }));
+    setFeedbackFor(null);
+    setFeedbackText('');
+    setFeedbackError('');
+    if (PREVIEW_MODE) {
+      if (text) addMemoryLine(item.id, verdict === 'dislike' ? 'Updating memory… your game graphics taste' : 'Updating memory… your app style');
+      return;
+    }
+    if (!session.token) return;
+    const index = messages.findIndex(m => m.id === item.id);
+    let question = '';
+    for (let i = index - 1; i >= 0; i--) {
+      if (messages[i]!.role === 'user') { question = messages[i]!.text; break; }
+    }
+    setFeedbackSending(true);
+    try {
+      const res = await sendFeedback(session.token, {
+        verdict,
+        ...(text ? { feedback: text } : {}),
+        ...(question ? { question } : {}),
+        answer: item.text.slice(0, 4000),
+        ...(currentId && !currentId.startsWith('local-') ? { chatId: currentId, messageId: item.id } : {}),
+      });
+      if (res.saved && res.line) addMemoryLine(item.id, res.line);
+    } catch {
+      // Keep the box open with the typed text, so nothing is lost.
+      setFeedbackFor(item.id);
+      setFeedbackVerdict(verdict);
+      setFeedbackText(text);
+      setFeedbackError('Could not send your feedback. Check your connection and try again.');
+    } finally {
+      setFeedbackSending(false);
+    }
+  }, [addMemoryLine, currentId, feedbackText, messages, session.token]);
+
   const renderMessage = ({ item }: { item: ChatMessage }) => {
     if (item.image) {
       return <ImageCard image={item.image} token={session.token} onOpen={openEditor} />;
@@ -951,12 +1016,12 @@ function ZenApp({ session }: { session: Session }) {
       return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
     }
     const streaming = busy && item.id === lastAssistant?.id;
-    const hasProcess = Boolean((item.thoughts && item.thoughts.length) || (item.found && item.found.length));
+    const hasProcess = Boolean((item.thoughts && item.thoughts.length) || (item.found && item.found.length) || (item.memoryUpdates && item.memoryUpdates.length));
     if (!item.text && streaming) {
       return (
         <View style={styles.assistantBlock}>
           {hasProcess ? (
-            <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming />
+            <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming memoryUpdates={item.memoryUpdates} />
           ) : null}
           <View style={styles.thinkingRow}>
             <ActivityIndicator size="small" color={ACCENT} />
@@ -976,7 +1041,7 @@ function ZenApp({ session }: { session: Session }) {
     return (
       <View style={styles.assistantBlock}>
         {hasProcess ? (
-          <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming={streaming} />
+          <ThoughtCard thoughts={item.thoughts || []} sources={item.found || item.sources} readCount={item.readCount} seconds={item.thoughtSeconds ?? 0} streaming={streaming} memoryUpdates={item.memoryUpdates} />
         ) : null}
         {item.searchNote && streaming && !hasProcess ? (
           <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
@@ -997,9 +1062,39 @@ function ZenApp({ session }: { session: Session }) {
             <Pressable hitSlop={8} style={styles.action} onPress={() => { tap(); Share.share({ message: item.text }).catch(() => undefined); }} accessibilityLabel="Share">
               <Icon name="square.and.arrow.up" glyph="⇪" size={17} color="#A1A1AA" />
             </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { tap(); setFeedbackFor(item.id); setFeedbackVerdict('like'); setFeedbackText(''); setFeedbackError(''); }} accessibilityRole="button" accessibilityLabel="Like answer">
+              <Icon name="hand.thumbsup" glyph="👍" size={17} color={votes[item.id] === 'like' ? ACCENT : '#A1A1AA'} />
+            </Pressable>
+            <Pressable hitSlop={8} style={styles.action} onPress={() => { tap(); setFeedbackFor(item.id); setFeedbackVerdict('dislike'); setFeedbackText(''); setFeedbackError(''); }} accessibilityRole="button" accessibilityLabel="Dislike answer">
+              <Icon name="hand.thumbsdown" glyph="👎" size={17} color={votes[item.id] === 'dislike' ? ACCENT : '#A1A1AA'} />
+            </Pressable>
             {item.sources.length ? (
               <SourcesPill items={item.sources} onPress={() => { tap(); setSourcesFor(item.sources); }} />
             ) : null}
+          </View>
+        ) : null}
+        {!streaming && !item.error && feedbackFor === item.id ? (
+          <View style={styles.feedbackBox}>
+            <Text style={styles.feedbackTitle}>{feedbackVerdict === 'like' ? 'What did you like?' : 'What should Zen remember?'}</Text>
+            <TextInput
+              value={feedbackText}
+              onChangeText={t => { setFeedbackText(t); if (feedbackError) setFeedbackError(''); }}
+              placeholder={feedbackVerdict === 'like' ? 'Tell Zen what you liked… (optional)' : 'Tell Zen what to avoid next time… (optional)'}
+              placeholderTextColor="#71717A"
+              style={styles.feedbackInput}
+              multiline
+              keyboardAppearance="dark"
+              accessibilityLabel="Feedback"
+            />
+            {feedbackError ? <Text style={styles.feedbackError}>{feedbackError}</Text> : null}
+            <View style={styles.feedbackActions}>
+              <Pressable disabled={feedbackSending} onPress={() => { void sendVote(item, feedbackVerdict, true); }} style={({ pressed }) => [styles.feedbackSend, pressed && { opacity: 0.75 }]} accessibilityRole="button" accessibilityLabel="Send feedback">
+                <Text style={styles.feedbackSendText}>{feedbackSending ? 'Sending…' : 'Send'}</Text>
+              </Pressable>
+              <Pressable disabled={feedbackSending} onPress={() => { void sendVote(item, feedbackVerdict, false); }} style={({ pressed }) => [styles.feedbackSkip, pressed && { opacity: 0.75 }]} accessibilityRole="button" accessibilityLabel="Skip feedback">
+                <Text style={styles.feedbackSkipText}>Skip</Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
       </View>
@@ -1311,6 +1406,15 @@ const styles = StyleSheet.create({
   thinkingText: { color: '#A1A1AA', fontSize: 15 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   action: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17 },
+  feedbackBox: { marginTop: 8, padding: 12, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.055)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.09)' },
+  feedbackTitle: { color: '#D4D4D8', fontSize: 14, fontWeight: '600', marginBottom: 8 },
+  feedbackInput: { minHeight: 38, maxHeight: 96, color: '#F4F4F5', fontSize: 15, lineHeight: 20, padding: 0, margin: 0 },
+  feedbackError: { color: '#FF8A8A', fontSize: 13, marginTop: 6 },
+  feedbackActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
+  feedbackSend: { height: 34, paddingHorizontal: 18, borderRadius: 17, backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
+  feedbackSendText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  feedbackSkip: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
+  feedbackSkipText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },
   searchNote: { color: '#A1A1AA', fontSize: 15, lineHeight: 21, marginBottom: 4 },
   sourcesPill: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 6, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: '#1C1C1F' },
   favStack: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#1C1C1F' },

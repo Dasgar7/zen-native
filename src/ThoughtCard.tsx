@@ -1,23 +1,27 @@
 /**
  * The process block at the top of an answer, DeepSeek style.
  * A quiet rounded card that opens and closes. It says "Thought for N seconds"
- * and shows the short thinking lines as bullets, then rows for the web pages
- * found (with stacked site logos) and the pages read. The answer sits below it.
+ * and shows the short thinking lines as bullets, a memory line when Zen saves
+ * something ("Updating memory… <topic>"), then rows for the web pages found
+ * (with stacked site logos) and the pages read. The answer sits below it.
  */
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SourceLogo, type SourceInfo } from './SearchSources';
 
-export function ThoughtCard({ thoughts, sources, readCount, seconds, streaming }: {
+export function ThoughtCard({ thoughts, sources, readCount, seconds, streaming, memoryUpdates }: {
   thoughts: string[];
   sources: SourceInfo[];
   readCount?: number;
   seconds: number;
   streaming?: boolean;
+  /** Lines like "Updating memory… your game graphics taste". */
+  memoryUpdates?: string[];
 }) {
   const [open, setOpen] = useState(true);
   const hasSearch = sources.length > 0;
-  if (!thoughts.length && !hasSearch) return null;
+  const memories = memoryUpdates || [];
+  if (!thoughts.length && !hasSearch && !memories.length) return null;
   const label = streaming
     ? 'Thinking…'
     : `Thought for ${Math.max(1, seconds)} second${seconds === 1 ? '' : 's'}`;
@@ -29,6 +33,16 @@ export function ThoughtCard({ thoughts, sources, readCount, seconds, streaming }
       </Pressable>
       {open ? (
         <View style={styles.body}>
+          {memories.length ? (
+            <View style={styles.memories}>
+              {memories.map((line, index) => (
+                <View key={`${index}-${line}`} style={styles.memoryRow}>
+                  <View style={styles.memoryIcon}><Text style={styles.memoryGlyph}>✦</Text></View>
+                  <Text style={styles.memoryText}>{line}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
           {thoughts.length ? (
             <View style={styles.bullets}>
               {thoughts.map((line, index) => (
@@ -71,6 +85,11 @@ const styles = StyleSheet.create({
   headText: { color: '#A1A1AA', fontSize: 14, fontWeight: '600' },
   chevron: { color: '#71717A', fontSize: 12 },
   body: { marginTop: 8, gap: 10 },
+  memories: { gap: 6 },
+  memoryRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingRight: 4 },
+  memoryIcon: { width: 20, height: 20, borderRadius: 10, backgroundColor: 'rgba(13,177,75,0.16)', alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  memoryGlyph: { color: '#5BE38E', fontSize: 12, lineHeight: 16 },
+  memoryText: { flex: 1, color: '#D4D4D8', fontSize: 14, lineHeight: 20 },
   bullets: { gap: 5 },
   bulletRow: { flexDirection: 'row', gap: 8, paddingRight: 4 },
   dot: { color: '#71717A', fontSize: 14, lineHeight: 20 },
