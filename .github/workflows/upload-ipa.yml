@@ -1,0 +1,30 @@
+name: Publish built IPA to release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Workflow run that holds the Zen-IPA artifact
+        required: true
+        default: "49876386024"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the built IPA artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ inputs.run_id }}" -n Zen-IPA -D out --repo "${GITHUB_REPOSITORY}"
+          mkdir -p ipa && cd ipa && unzip -o ../out/Zen-IPA.zip && ls -l Zen.ipa
+          test -s Zen.ipa
+      - name: Upload the raw IPA to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload zen-test-build "ipa/Zen.ipa#Zen-unsigned-1.0.0.ipa" --clobber --repo "${GITHUB_REPOSITORY}"
