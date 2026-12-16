@@ -20,8 +20,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "${{ inputs.run_id }}" -n Zen-IPA -D out --repo "${GITHUB_REPOSITORY}"
-          mkdir -p ipa && cd ipa && unzip -o ../out/Zen-IPA.zip && ls -l Zen.ipa
+          mkdir -p out ipa
+          curl -sSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/17037519391/zip" -o out/Zen-IPA.zip
+          file out/Zen-IPA.zip
+          cd ipa && unzip -o ../out/Zen-IPA.zip && ls -l Zen.ipa
           test -s Zen.ipa
       - name: Upload the raw IPA to the release
         env:
