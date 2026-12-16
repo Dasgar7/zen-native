@@ -111,3 +111,4 @@ jobs:
           cp ../out/Zen-IPA/Zen.ipa "Zen-$SHA.ipa"
           cp ../out/Zen-APK/Zen.apk "Zen-$SHA.apk"
           git add . && git commit -qm "Builds for $SHA" && git push -q origin builds
+          gh release upload zen-test-build "../out/Zen-IPA/Zen.ipa#Zen-unsigned-1.0.0.ipa" --clobber --repo "${GITHUB_REPOSITORY}"
