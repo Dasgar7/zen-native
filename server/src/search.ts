@@ -515,13 +515,12 @@ export async function gnxSearch(
       if (!url || !title || seen.has(url)) continue;
       if (!/^https?:\/\//i.test(url)) continue;
       seen.add(url);
-      // Keep only the pages that speak about the question, not the junk the
-      // cloud address of the search server sometimes gets.
-      if (!relevantTo(question, { title, snippet })) continue;
+      // Keep every page the engine ranked. Pages that only loosely match the
+      // words are scored low and used when tighter matches are missing.
       pages.push({ ...(site ? { title, url, snippet, site } : { title, url, snippet }), priority: 2 });
     }
     const parts = (Array.isArray(data?.parts) ? data.parts : [])
-      .filter((part: any) => part && typeof part.text === 'string' && relevantTo(question, { snippet: String(part.text) }))
+      .filter((part: any) => part && typeof part.text === 'string' && part.text.trim().length > 0)
       .slice(0, 8)
       .map((part: any) => ({ text: String(part.text).trim(), url: typeof part.url === 'string' ? part.url : '' }));
     if (!pages.length && !parts.length) return null;
