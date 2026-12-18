@@ -71,7 +71,7 @@ export const geminiUrl = (model: string, apiKey: string) =>
 
 /** The user turn that asks the model to keep an answer that a broken stream cut. */
 export const CONTINUE_INSTRUCTION =
-  'Your answer was cut off. Continue from the exact word where it stopped. Do not repeat anything you already wrote and do not greet again.';
+  'Your answer was cut off. Continue from the exact word where it stopped. Do not repeat anything you already wrote and do not greet again. If you are inside a code block, write the rest of the code only: no code fence and no language tag.';
 
 /** Tries for a stream that fails before its first token. */
 const PRE_TOKEN_TRIES = 2;

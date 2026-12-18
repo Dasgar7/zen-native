@@ -163,22 +163,58 @@ function inline(text: string, base: TextStyle, keyPrefix: string) {
   return <Text style={base}>{out}</Text>;
 }
 
-/** Split an answer into text and fenced code blocks, even while a fence is still open. */
+/**
+ * Split an answer into text and fenced code blocks, even while a fence is
+ * still open. A fence that a continuation opens right after closing the last
+ * one ("```html" on its own line inside the code) keeps the same code block,
+ * so a long answer stays one box.
+ */
 function splitFences(text: string): Array<{ kind: 'text' | 'code'; body: string; lang?: string }> {
-  const parts = text.split(/```/);
   const out: Array<{ kind: 'text' | 'code'; body: string; lang?: string }> = [];
-  parts.forEach((part, pi) => {
-    if (pi % 2 === 1) {
-      const nl = part.indexOf('\n');
-      const firstLine = nl >= 0 ? part.slice(0, nl).trim() : part.trim();
-      const looksLang = !nl || (/^[\w+#.-]{1,16}$/.test(firstLine));
-      const lang = looksLang ? firstLine : '';
-      const body = (looksLang && nl >= 0 ? part.slice(nl + 1) : part).replace(/\n$/, '');
-      out.push({ kind: 'code', body, lang });
-    } else if (part) {
-      out.push({ kind: 'text', body: part });
+  const lines = text.split('\n');
+  let inCode = false;
+  let lang = '';
+  let buf: string[] = [];
+  const flushText = () => {
+    if (buf.length) {
+      const body = buf.join('\n');
+      if (body.trim()) out.push({ kind: 'text', body });
+      buf = [];
     }
-  });
+  };
+  const flushCode = () => {
+    const body = buf.join('\n').replace(/\n+$/, '');
+    out.push({ kind: 'code', body, lang });
+    buf = [];
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inCode) {
+      if (trimmed.startsWith('```')) {
+        flushText();
+        inCode = true;
+        lang = trimmed.slice(3).trim().split(/\s+/)[0] || '';
+        buf = [];
+      } else {
+        buf.push(line);
+      }
+    } else {
+      if (trimmed === '```') {
+        flushCode();
+        inCode = false;
+        lang = '';
+      } else if (/^```[\w+#.-]{1,16}$/.test(trimmed)) {
+        // The model closed the block and opened a new "```lang" line right
+        // away. Keep writing into the same block instead of breaking the card.
+        if (!lang) lang = trimmed.slice(3);
+        // any text after the language tag on the same line is code? no: line is just the tag
+      } else {
+        buf.push(line);
+      }
+    }
+  }
+  if (inCode) flushCode();
+  else flushText();
   return out;
 }
 
