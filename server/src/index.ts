@@ -69,6 +69,13 @@ app.listen({ port: env.port, host: '0.0.0.0' })
     const connectors = Object.entries(env.oauth).filter(([, c]) => c.clientId && c.clientSecret).map(([id]) => id);
     console.log(`OAuth connectors ready: ${connectors.length ? connectors.join(', ') : 'none'}`);
 
+    // Keep the free cloud instance awake: it sleeps after 15 minutes without a request.
+    if (/^https:\/\//.test(publicBase)) {
+      const beat = () => { fetch(`${publicBase}/health`).catch(() => {}); };
+      setInterval(beat, 10 * 60 * 1000);
+      console.log('Keep-awake ping every 10 minutes.');
+    }
+
     if (bot) {
       const handler = new BotHandler(bot, codes, log, profile);
       if (shouldPollBot(env)) {
