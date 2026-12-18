@@ -34,6 +34,8 @@ export type ChatMessage = {
   html?: HtmlFile;
   /** "Updating memory… <topic>" lines shown in the process block. */
   memoryUpdates?: string[];
+  /** The answer stopped at the model's output limit; show a Continue button. */
+  limited?: boolean;
 };
 
 export const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -74,6 +76,8 @@ type Handlers = {
   onSaved?: (saved: boolean) => void;
   /** A memory line from the process block, e.g. "Updating memory… your game graphics taste". */
   onMemory?: (line: string, topic: string) => void;
+  /** The answer hit the output limit even after continuing. */
+  onLimit?: () => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
@@ -167,6 +171,7 @@ export async function streamChat(opts: {
           }
           break;
         case 'saved': opts.onSaved?.(Boolean(ev.saved)); break;
+        case 'limit': opts.onLimit?.(); break;
         case 'memory':
           if (typeof ev.topic === 'string') {
             opts.onMemory?.(typeof ev.line === 'string' && ev.line ? ev.line : `Updating memory… ${ev.topic}`, ev.topic);

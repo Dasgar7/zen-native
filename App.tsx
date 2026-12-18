@@ -43,6 +43,15 @@ import { API_BASE } from './src/env';
 type AskMode = ChatMode | 'image';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+/** True when the answer looks cut in the middle: an open code block or an unfinished HTML page. */
+function looksCut(text: string): boolean {
+  const t = (text || '').trim();
+  if (!t) return false;
+  if (((t.match(/^```/gm) || []).length % 2) === 1) return true;
+  if (/<html[\s>]/i.test(t) && !/<\/html>/i.test(t)) return true;
+  return false;
+}
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 
 function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; glyph: string; size?: number; color?: string }) {
@@ -826,6 +835,7 @@ function ZenApp({ session }: { session: Session }) {
         onRead: count => patch(m => ({ ...m, readCount: count })),
         onSources: items => patch(m => ({ ...m, sources: items })),
         onFile: file => patch(m => ({ ...m, html: file })),
+        onLimit: () => patch(m => ({ ...m, limited: true })),
         onStep: step => {
           setStatus(step.kind === 'search' ? `Searching “${step.query || 'the web'}”` : `Reading ${domainOf(step.url || '')}`);
           patch(m => ({ ...m, steps: [...m.steps.filter(x => x.id !== step.id), step] }));
@@ -1129,6 +1139,21 @@ function ZenApp({ session }: { session: Session }) {
         <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
         {item.html ? (
           <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
+        ) : null}
+        {!streaming && !item.error && (item.limited || looksCut(item.text)) ? (
+          <Pressable
+            disabled={busy}
+            onPress={() => {
+              tap();
+              setMessages(list => list.map(m => (m.limited ? { ...m, limited: false } : m)));
+              void send('Continue');
+            }}
+            style={({ pressed }) => [styles.continueBtn, pressed && { opacity: 0.7 }, busy && { opacity: 0.5 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Continue answer"
+          >
+            <Text style={styles.continueText}>Continue</Text>
+          </Pressable>
         ) : null}
         {!streaming && !item.error ? (
           <View style={styles.actions}>
@@ -1480,6 +1505,8 @@ const styles = StyleSheet.create({
   feedbackSkip: { height: 34, paddingHorizontal: 14, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
   feedbackSkipText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },
   searchNote: { color: '#A1A1AA', fontSize: 15, lineHeight: 21, marginBottom: 4 },
+  continueBtn: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', height: 36, paddingHorizontal: 18, borderRadius: 18, marginTop: 10, backgroundColor: 'rgba(13,177,75,0.14)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(13,177,75,0.65)' },
+  continueText: { color: '#0DB14B', fontSize: 15, fontWeight: '700' },
   sourcesPill: { flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 6, paddingHorizontal: 10, height: 32, borderRadius: 16, backgroundColor: '#1C1C1F' },
   favStack: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#1C1C1F' },
   sourcesText: { color: '#D4D4D8', fontSize: 14, fontWeight: '600' },

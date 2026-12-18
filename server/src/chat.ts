@@ -105,7 +105,7 @@ export type StreamOptions = {
  * unbroken answer. The error is thrown only when nothing was sent at all; once
  * the user has text, the stream ends and that text stays on screen.
  */
-export async function streamGemini(options: StreamOptions): Promise<void> {
+export async function streamGemini(options: StreamOptions): Promise<{ truncated: boolean }> {
   const doFetch = options.fetchImpl ?? fetch;
   const smithBase = (options.smithUrl ?? process.env.SMITH_URL ?? '').trim().replace(/\/+$/, '');
   const ask = (contents: GeminiContent[], onDelta: (text: string) => void) => smithBase
@@ -137,18 +137,18 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
   while (true) {
     const before = answer.length;
     try {
-      await ask(contents, delta => {
+      const done = await ask(contents, delta => {
         answer += delta;
         options.onDelta(delta);
       });
-      return;
+      return { truncated: Boolean(done && done.truncated) };
     } catch (err) {
       // The app closed the stream: no one is left to read a retry.
       if (options.signal?.aborted) throw err;
       if (answer.length > before) {
         // The user already has text. If the continuation breaks too, keep that
         // text and end the stream instead of replacing it with an error.
-        if (continuations >= CONTINUE_TRIES) return;
+        if (continuations >= CONTINUE_TRIES) return { truncated: true };
         continuations++;
         preTokenTries = 0;
         contents = [
@@ -241,7 +241,7 @@ async function streamSmith(options: {
   signal?: AbortSignal;
   doFetch: typeof fetch;
   maxTokens?: number;
-}): Promise<void> {
+}): Promise<{ truncated: boolean }> {
   let messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: options.systemInstruction },
   ];
@@ -305,11 +305,12 @@ async function streamSmith(options: {
     }
     buffer += decoder.decode();
     if (buffer.trim()) handle(buffer.trim());
-    if (finish !== 'length' || !piece) return;
+    if (finish !== 'length' || !piece) return { truncated: false };
     messages = [
       ...messages,
       { role: 'assistant', content: piece },
       { role: 'user', content: CONTINUE_INSTRUCTION },
     ];
   }
+  return { truncated: true };
 }

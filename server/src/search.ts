@@ -780,7 +780,7 @@ async function streamSmithAnswer(
   signal: AbortSignal | undefined,
   doFetch: typeof fetch,
   maxTokens = 4096,
-): Promise<string> {
+): Promise<{ text: string; truncated: boolean }> {
   let messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: systemInstruction },
     ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => part.text).join('\n\n') })),
@@ -855,14 +855,14 @@ async function streamSmithAnswer(
     }
     if (lastError) throw lastError;
     whole += piece;
-    if (finish !== 'length' || !piece) return whole;
+    if (finish !== 'length' || !piece) return { text: whole, truncated: false };
     messages = [
       ...messages,
       { role: 'assistant', content: piece },
       { role: 'user', content: CONTINUE_INSTRUCTION },
     ];
   }
-  return whole;
+  return { text: whole, truncated: true };
 }
 
 export type AnswerOptions = {
@@ -948,6 +948,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
 
   let sent = 0;
   let answer = '';
+  let truncated = false;
   let lastError: unknown;
   for (const step of modelChain(options.mode)) {
     if (options.signal?.aborted) break;
@@ -960,9 +961,10 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     };
     try {
       if (step.smithUrl) {
-        await streamSmithAnswer(step.smithUrl, instruction, options.contents, onDelta, options.signal, options.fetchImpl ?? fetch, build ? 8192 : 4096);
+        const res = await streamSmithAnswer(step.smithUrl, instruction, options.contents, onDelta, options.signal, options.fetchImpl ?? fetch, build ? 8192 : 4096);
+        truncated = res.truncated;
       } else {
-        await streamGemini({
+        const res = await streamGemini({
           apiKey: options.apiKey,
           mode: step.mode,
           systemInstruction: instruction,
@@ -972,6 +974,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
           onDelta,
           maxTokens: build ? 32768 : 16384,
         });
+        truncated = res.truncated;
       }
       // The model answered with text: done.
       if (sent > before) break;
@@ -993,4 +996,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   if (found && found.sources.length) {
     options.send({ type: 'sources', items: found.sources });
   }
+  // The answer stopped at the model limit even after asking it to go on: the
+  // app shows a Continue button so one tap finishes it.
+  if (truncated) options.send({ type: 'limit' });
 }
