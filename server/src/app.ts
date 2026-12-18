@@ -520,14 +520,18 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       ...(origin && env.corsOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
     });
 
+    // The answer keeps going when the phone leaves the app or loses the socket.
+    // It is saved to the chat, so the app picks it up when it comes back.
     const controller = new AbortController();
-    const stop = () => controller.abort();
-    request.raw.on('close', stop);
 
     // Everything the process card needs is kept here and saved with the answer.
     const captured: { thoughts: string[]; memoryUpdates: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown } = { thoughts: [], memoryUpdates: [] };
     let answer = '';
     let firstTextAt = 0;
+    const write = (chunk: string) => {
+      if (raw.destroyed || raw.writableEnded) return;
+      try { raw.write(chunk); } catch { /* the app left; the answer is saved */ }
+    };
     const send = (event: Record<string, unknown>) => {
       switch (event.type) {
         case 'text-delta':
@@ -544,12 +548,11 @@ export function buildApp(options: BuildOptions): FastifyInstance {
         case 'file': if (typeof event.content === 'string') captured.html = { name: event.name, title: event.title, content: event.content }; break;
         case 'status': if (typeof event.text === 'string') captured.searchNote = event.text; break;
       }
-      raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      write(`data: ${JSON.stringify(event)}\n\n`);
     };
     const finish = () => {
-      raw.write('data: [DONE]\n\n');
-      raw.end();
-      request.raw.off('close', stop);
+      write('data: [DONE]\n\n');
+      try { if (!raw.destroyed && !raw.writableEnded) raw.end(); } catch { /* the app left; the answer is saved */ }
     };
     // ---- Memory: learn from a clear correction in this message, then load the account's memory ----
     let memoryContext = '';

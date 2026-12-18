@@ -40,7 +40,10 @@ export function RoundButton({ size = 40, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={6}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center' }, pressed && { opacity: 0.65 }]}
+      style={({ pressed }) => [{
+        width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+        backgroundColor: 'rgba(44,44,48,0.92)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)',
+      }, pressed && { opacity: 0.65, transform: [{ scale: 0.96 }] }]}
     >
       <GlassBackdrop radius={radius} interactive />
       {children}
@@ -103,8 +106,10 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
 }) {
   const radius = size / 2;
   const solid = busy || hasText;
-  const plain = tall && !solid;
-  const arrowColor = hasText ? '#FFFFFF' : tall ? 'rgba(244,244,245,0.55)' : '#0DB14B';
+  // The closed bar always has a round button with a visible fill: the voice
+  // bars when it is empty, the logo-green send arrow when there is text.
+  const voice = !solid && !tall;
+  const background = busy ? '#3A3A3F' : hasText ? SEND_GREEN : tall ? 'rgba(44,44,48,0.55)' : 'rgba(44,44,48,0.92)';
   return (
     <Pressable
       onPress={busy ? onStop : onPress}
@@ -112,19 +117,25 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
       hitSlop={8}
       style={({ pressed }) => [
-        { width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-        solid && { backgroundColor: busy ? '#3A3A3F' : SEND_GREEN },
-        !plain && !solid && { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
-        pressed && { opacity: 0.7 },
+        {
+          width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+          backgroundColor: background,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: hasText ? SEND_GREEN : 'rgba(255,255,255,0.16)',
+          shadowColor: '#000000', shadowOpacity: hasText ? 0.28 : 0, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
+        },
+        pressed && { opacity: 0.8, transform: [{ scale: 0.94 }] },
       ]}
     >
-      {!solid && !plain ? <GlassBackdrop radius={radius} interactive /> : null}
+      {voice ? <GlassBackdrop radius={radius} interactive /> : null}
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
       ) : hasText ? (
         <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
+      ) : voice ? (
+        <VoiceGlyph size={Math.round(size * 0.55)} color="#F4F4F5" />
       ) : (
-        <SendArrow size={Math.round(size * 0.5)} color={arrowColor} />
+        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
       )}
     </Pressable>
   );

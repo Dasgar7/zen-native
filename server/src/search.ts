@@ -574,12 +574,13 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
 
   const terms = keyTerms(question);
   const scored: Array<{ page: FoundPage; score: number }> = [];
+  const loose: Array<{ page: FoundPage; score: number }> = [];
   const seen = new Set<string>();
   const add = (page: FoundPage) => {
     if (!page.url || !page.title || seen.has(page.url)) return;
     const score = scorePage(question, { title: page.title, snippet: page.snippet, ...(page.text ? { text: page.text } : {}) });
-    if (score <= 0) return;
     seen.add(page.url);
+    if (score <= 0) { loose.push({ page, score }); return; }
     scored.push({ page, score });
   };
   for (const page of gnx ? gnx.pages : []) add(page);
@@ -594,7 +595,10 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   };
   const exactPages = scored.filter(item => whole(item.page));
   const chosen = exactPages.length >= 3 ? exactPages : scored;
-  const ranked = chosen.slice(0, 6).map(item => item.page);
+  // A vague or chatty question can score zero on every page. The search still
+  // found pages for it, so show and read the best ones instead of dropping them.
+  const pool = chosen.length ? chosen : loose.sort((a, b) => (b.page.priority ?? 0) - (a.page.priority ?? 0));
+  const ranked = pool.slice(0, 6).map(item => item.page);
   if (!ranked.length) return null;
 
   // Read the best pages for real text: the model gets text, not just links.

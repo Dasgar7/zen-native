@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Animated, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
+  ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
   Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
   type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle,
 } from 'react-native';
@@ -309,6 +309,10 @@ function ZenApp({ session }: { session: Session }) {
   const [votes, setVotes] = useState<Record<string, 'like' | 'dislike'>>({});
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** An answer the server is still writing: the chat and the answer message id. */
+  const pendingAnswerRef = useRef<{ chatId: string; assistantId: string } | null>(null);
+  const appActiveRef = useRef(AppState.currentState === 'active');
+  const resumePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // ---- Message bar motion: rests as a pill, grows when the keyboard opens ----
   const expand = useRef(new Animated.Value(0)).current;
@@ -696,6 +700,63 @@ function ZenApp({ session }: { session: Session }) {
     }
   }, [currentId, ensureChatForSend, loadThreads, session.token, session.user.id, syncPending]);
 
+  /**
+   * Pick up an answer the server finished after the app went away. It asks the
+   * saved chat every 3 seconds until the answer message is there.
+   */
+  const resumeAnswer = useCallback(() => {
+    const pending = pendingAnswerRef.current;
+    const token = session.token;
+    if (!pending || !token || resumePollRef.current) return;
+    const uid = session.user.id;
+    let tries = 0;
+    const check = async () => {
+      tries += 1;
+      try {
+        const res = await getChat(token, pending.chatId);
+        const list = res.messages || [];
+        const exact = list.find(m => m.id === pending.assistantId && m.role === 'assistant');
+        const last = [...list].reverse().find(m => m.role === 'assistant');
+        const answer = exact || (last && last.content && last.content.trim() ? last : undefined);
+        if (answer && answer.content && answer.content.trim()) {
+          const mapped = list.map(messageFromStored);
+          await mutateCache(uid, c => {
+            c.messages[pending.chatId] = list;
+            const row = c.chats.find(t => t.id === pending.chatId);
+            if (row) row.pending = false;
+            c.outbox = c.outbox.filter(o => !(o.chatId === pending.chatId && o.message.id === pending.assistantId));
+          });
+          if (currentIdRef.current === pending.chatId) setMessages(mapped);
+          if (resumePollRef.current) { clearInterval(resumePollRef.current); resumePollRef.current = null; }
+          pendingAnswerRef.current = null;
+          setBusy(false); setStatus('');
+          loadThreads();
+          return;
+        }
+      } catch { /* server still working or offline; try again */ }
+      if (tries >= 100 && resumePollRef.current) {
+        clearInterval(resumePollRef.current); resumePollRef.current = null;
+        pendingAnswerRef.current = null;
+        setBusy(false); setStatus('');
+        if (currentIdRef.current === pending.chatId) {
+          setMessages(m => m.map(x => x.id === pending.assistantId ? { ...x, error: true, text: x.text || 'Zen took too long. Tap to try again.' } : x));
+        }
+      }
+    };
+    void check();
+    resumePollRef.current = setInterval(() => { void check(); }, 3000);
+  }, [loadThreads, session.token, session.user.id]);
+
+  // Back in the app: fetch any answer that finished while it was closed.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', next => {
+      const was = appActiveRef.current;
+      appActiveRef.current = next === 'active';
+      if (next === 'active' && !was && pendingAnswerRef.current) resumeAnswer();
+    });
+    return () => { sub.remove(); if (resumePollRef.current) { clearInterval(resumePollRef.current); resumePollRef.current = null; } };
+  }, [resumeAnswer]);
+
   const send = useCallback(async (override?: string, retry = false) => {
     const text = (override ?? draft).trim();
     if (!text || busy) return;
@@ -725,6 +786,7 @@ function ZenApp({ session }: { session: Session }) {
     const userStored = storedFromMessage(userMsg);
     const chatId = PREVIEW_MODE ? currentId : await ensureChatForSend(text, userStored);
     const saveChatId = chatId && !chatId.startsWith('local-') ? chatId : undefined;
+    if (saveChatId) pendingAnswerRef.current = { chatId: saveChatId, assistantId };
 
     let assistant: ChatMessage = answerMsg;
     const patch = (fn: (m: ChatMessage) => ChatMessage) => {
@@ -771,9 +833,17 @@ function ZenApp({ session }: { session: Session }) {
         onUpgrade: () => patch(m => ({ ...m, upgrade: true })),
       });
       flush();
+      if (saveChatId && pendingAnswerRef.current?.assistantId === assistantId) pendingAnswerRef.current = null;
     } catch (err: any) {
       flush();
-      if (!controller.signal.aborted && err?.name !== 'AbortError') {
+      const lost = err?.name === 'AbortError' || err?.name === 'TypeError' || /network|connect|fetch|timed out|abort|socket/i.test(String(err?.message || ''));
+      if (saveChatId && pendingAnswerRef.current?.assistantId === assistantId && lost && !controller.signal.aborted) {
+        // The phone left the app or lost the network. The server keeps writing
+        // the answer and saves it to this chat; pick it up when it is ready.
+        patch(m => ({ ...m, error: false }));
+        setStatus('Still answering');
+        resumeAnswer();
+      } else if (!controller.signal.aborted && err?.name !== 'AbortError') {
         failed = true;
         patch(m => ({ ...m, error: true, text: m.text || (err instanceof Error ? err.message : 'Something went wrong. Please try again.') }));
       }
@@ -782,11 +852,15 @@ function ZenApp({ session }: { session: Session }) {
       flush();
       const aborted = controller.signal.aborted;
       const finalAssistant = assistant;
-      setMessages(list => list.filter(m => !(m.id === assistantId && !m.text.trim())));
+      const waiting = !failed && !aborted && Boolean(saveChatId) && pendingAnswerRef.current?.assistantId === assistantId && Boolean(resumePollRef.current || !appActiveRef.current);
+      if (!waiting) {
+        if (saveChatId && pendingAnswerRef.current?.assistantId === assistantId) pendingAnswerRef.current = null;
+        setMessages(list => list.filter(m => !(m.id === assistantId && !m.text.trim())));
+      }
       if (abortRef.current === controller) abortRef.current = null;
-      setBusy(false); setStatus('');
+      if (!waiting) { setBusy(false); setStatus(''); }
       // Keep the phone copy current, and queue whatever the server did not save for a retry.
-      if (!PREVIEW_MODE && uid && chatId) {
+      if (!waiting && !PREVIEW_MODE && uid && chatId) {
         const assistantOk = !failed && !aborted && Boolean(finalAssistant.text.trim());
         const assistantStored = assistantOk ? storedFromMessage({ ...finalAssistant, error: undefined }) : null;
         const savedOk = savedOnServer === true && !failed && !aborted;
@@ -810,11 +884,10 @@ function ZenApp({ session }: { session: Session }) {
           }
         });
       }
-      loadThreads();
-      if (!PREVIEW_MODE && session.token && uid && chatId) void syncPending();
-      setTimeout(loadThreads, 2500);
+      if (!waiting) { loadThreads(); setTimeout(loadThreads, 2500); }
+      if (!waiting && !PREVIEW_MODE && session.token && uid && chatId) void syncPending();
     }
-  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage, ensureChatForSend, syncPending]);
+  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage, ensureChatForSend, syncPending, resumeAnswer]);
 
   const speak = useCallback((m: ChatMessage) => {
     tap();
@@ -1271,9 +1344,6 @@ function ZenApp({ session }: { session: Session }) {
                           testID="message-input"
                         />
                         <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
-                          <RoundButton size={40} label="Voice input" onPress={() => inputRef.current?.focus()}>
-                            <MicGlyph size={19} />
-                          </RoundButton>
                           <SendButton size={40} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
@@ -1421,7 +1491,7 @@ const styles = StyleSheet.create({
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: '#1C1C1F', alignItems: 'center', justifyContent: 'center' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
+  bar: { backgroundColor: 'rgba(28,28,32,0.92)', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
   barSecond: { overflow: 'hidden', gap: 4 },
