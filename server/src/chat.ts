@@ -76,7 +76,7 @@ export const CONTINUE_INSTRUCTION =
 /** Tries for a stream that fails before its first token. */
 const PRE_TOKEN_TRIES = 2;
 /** Times one answer may be continued after text has gone out. */
-const CONTINUE_TRIES = 1;
+const CONTINUE_TRIES = 4;
 const RETRY_PAUSE_MS = 400;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -116,6 +116,7 @@ export async function streamGemini(options: StreamOptions): Promise<void> {
       onDelta,
       signal: options.signal,
       doFetch,
+      maxTokens: options.maxTokens,
     })
     : streamGeminiOnce({
       apiKey: options.apiKey,
@@ -194,6 +195,7 @@ async function streamGeminiOnce(options: {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let finishReason = '';
 
   const handleLine = (line: string) => {
     if (!line.startsWith('data:')) return;
@@ -202,7 +204,9 @@ async function streamGeminiOnce(options: {
     let event: any;
     try { event = JSON.parse(payload); } catch { return; }
     if (event?.error) throw new Error(`Gemini error: ${event.error.status || event.error.code || 'unknown'}`);
-    const parts = event?.candidates?.[0]?.content?.parts;
+    const candidate = event?.candidates?.[0];
+    if (candidate?.finishReason) finishReason = String(candidate.finishReason);
+    const parts = candidate?.content?.parts;
     if (!Array.isArray(parts)) return;
     for (const part of parts) {
       // Thought parts are the model thinking, not the answer.
@@ -223,6 +227,9 @@ async function streamGeminiOnce(options: {
   }
   buffer += decoder.decode();
   if (buffer.trim()) handleLine(buffer.trim());
+  // The model stopped at its output limit: throw so the caller continues the
+  // answer from where it stopped instead of leaving the code cut in half.
+  if (finishReason === 'MAX_TOKENS') throw new Error('The answer reached the length limit');
 }
 
 /** Ask GNX Smith (llama.cpp OpenAI API) and stream its answer the same way. */
@@ -233,8 +240,9 @@ async function streamSmith(options: {
   onDelta: (text: string) => void;
   signal?: AbortSignal;
   doFetch: typeof fetch;
+  maxTokens?: number;
 }): Promise<void> {
-  const messages: Array<{ role: string; content: string }> = [
+  let messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: options.systemInstruction },
   ];
   for (const turn of options.contents) {
@@ -242,51 +250,66 @@ async function streamSmith(options: {
     if (!text) continue;
     messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
   }
-  // The free server sleeps when it is idle. A 502 or 503 is it waking up, so wait and ask again.
-  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 1600 });
-  let res = await options.doFetch(`${options.base}/v1/chat/completions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body,
-    signal: options.signal,
-  });
-  for (let attempt = 0; attempt < 5 && (res.status === 502 || res.status === 503); attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 8000));
-    res = await options.doFetch(`${options.base}/v1/chat/completions`, {
+  const maxTokens = options.maxTokens || 4096;
+  // A long answer (a full game or page) can hit the token limit. Ask Smith to
+  // go on from the last word until the answer is whole, up to 5 parts.
+  for (let part = 0; part < 5; part++) {
+    // The free server sleeps when it is idle. A 502 or 503 is it waking up, so wait and ask again.
+    const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: maxTokens });
+    let res = await options.doFetch(`${options.base}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
       signal: options.signal,
     });
-  }
-  if (!res.ok || !res.body) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  const handle = (line: string) => {
-    if (!line.startsWith('data:')) return;
-    const payload = line.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
-    let event: any;
-    try { event = JSON.parse(payload); } catch { return; }
-    if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
-    const delta = event?.choices?.[0]?.delta?.content;
-    if (typeof delta === 'string' && delta) options.onDelta(delta);
-  };
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let index: number;
-    while ((index = buffer.indexOf('\n')) >= 0) {
-      const line = buffer.slice(0, index).replace(/\r$/, '');
-      buffer = buffer.slice(index + 1);
-      handle(line);
+    for (let attempt = 0; attempt < 5 && (res.status === 502 || res.status === 503); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 8000));
+      res = await options.doFetch(`${options.base}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        signal: options.signal,
+      });
     }
+    if (!res.ok || !res.body) {
+      const detail = await res.text().catch(() => '');
+      throw new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finish = '';
+    let piece = '';
+    const handle = (line: string) => {
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let event: any;
+      try { event = JSON.parse(payload); } catch { return; }
+      if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
+      const choice = event?.choices?.[0];
+      if (choice?.finish_reason) finish = String(choice.finish_reason);
+      const delta = choice?.delta?.content;
+      if (typeof delta === 'string' && delta) { piece += delta; options.onDelta(delta); }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let index: number;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).replace(/\r$/, '');
+        buffer = buffer.slice(index + 1);
+        handle(line);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handle(buffer.trim());
+    if (finish !== 'length' || !piece) return;
+    messages = [
+      ...messages,
+      { role: 'assistant', content: piece },
+      { role: 'user', content: CONTINUE_INSTRUCTION },
+    ];
   }
-  buffer += decoder.decode();
-  if (buffer.trim()) handle(buffer.trim());
 }

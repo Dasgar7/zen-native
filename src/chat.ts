@@ -99,13 +99,13 @@ export async function streamChat(opts: {
   const stopGuard = () => { timedOut = true; guard.abort(); };
   const armIdle = () => {
     if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(stopGuard, 30_000);
+    idleTimer = setTimeout(stopGuard, 60_000);
   };
   const onAbort = () => guard.abort();
   if (opts.signal.aborted) onAbort();
   else opts.signal.addEventListener('abort', onAbort);
   armIdle();
-  const hardTimer = setTimeout(stopGuard, 150_000);
+  const hardTimer = setTimeout(stopGuard, 420_000);
 
   try {
     const res = await expoFetch(`${API_BASE}/api/chat`, {

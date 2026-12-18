@@ -4,7 +4,7 @@
  * the best pages read for real text, then the answer from that text.
  * The chat route calls answerWithSearch from here.
  */
-import { streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
+import { CONTINUE_INSTRUCTION, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
 
 // ---- Live search: GNX Search 1.0, with free fallbacks ----------------------
 
@@ -779,72 +779,90 @@ async function streamSmithAnswer(
   onDelta: (text: string) => void,
   signal: AbortSignal | undefined,
   doFetch: typeof fetch,
+  maxTokens = 4096,
 ): Promise<string> {
-  const messages = [
+  let messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: systemInstruction },
     ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => part.text).join('\n\n') })),
   ];
-  const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: 1600 });
-  let lastError: unknown;
-  // The free Smith server sleeps when idle: a 502 or 503 is it waking up.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (signal?.aborted) break;
-    try {
-      const res = await doFetch(`${base.replace(/\/+$/, '')}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body,
-        signal,
-      });
-      if (!res.ok || !res.body) {
-        const detail = await res.text().catch(() => '');
-        lastError = new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 120)}` : ''}`);
-        if ((res.status === 502 || res.status === 503) && attempt < 2) {
+  let whole = '';
+  // A long answer (a full game or page) can hit the token limit. Ask Smith to
+  // go on from the last word until the answer is whole, up to 5 parts.
+  for (let part = 0; part < 5; part++) {
+    const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: maxTokens });
+    let lastError: unknown;
+    let finish = '';
+    let piece = '';
+    // The free Smith server sleeps when idle: a 502 or 503 is it waking up.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal?.aborted) break;
+      try {
+        const res = await doFetch(`${base.replace(/\/+$/, '')}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+          body,
+          signal,
+        });
+        if (!res.ok || !res.body) {
+          const detail = await res.text().catch(() => '');
+          lastError = new Error(`Smith answered HTTP ${res.status}${detail ? `: ${detail.slice(0, 120)}` : ''}`);
+          if ((res.status === 502 || res.status === 503) && attempt < 2) {
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            continue;
+          }
+          throw lastError;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const handle = (line: string) => {
+          if (!line.startsWith('data:')) return;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') return;
+          let event: any;
+          try { event = JSON.parse(payload); } catch { return; }
+          if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
+          const choice = event?.choices?.[0];
+          if (choice?.finish_reason) finish = String(choice.finish_reason);
+          const delta = choice?.delta?.content;
+          if (typeof delta === 'string' && delta) {
+            piece += delta;
+            onDelta(delta);
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let index: number;
+          while ((index = buffer.indexOf('\n')) >= 0) {
+            handle(buffer.slice(0, index).replace(/\r$/, ''));
+            buffer = buffer.slice(index + 1);
+          }
+        }
+        if (buffer.trim()) handle(buffer.trim());
+        lastError = undefined;
+        break;
+      } catch (err) {
+        lastError = err;
+        if (signal?.aborted) throw err;
+        if (attempt < 2 && /fetch failed|network|ECONN|ETIMEDOUT/i.test(String(err))) {
           await new Promise(resolve => setTimeout(resolve, 5000));
           continue;
         }
-        throw lastError;
+        throw err;
       }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let text = '';
-      const handle = (line: string) => {
-        if (!line.startsWith('data:')) return;
-        const payload = line.slice(5).trim();
-        if (!payload || payload === '[DONE]') return;
-        let event: any;
-        try { event = JSON.parse(payload); } catch { return; }
-        if (event?.error) throw new Error(`Smith error: ${event.error.message || 'unknown'}`);
-        const delta = event?.choices?.[0]?.delta?.content;
-        if (typeof delta === 'string' && delta) {
-          text += delta;
-          onDelta(delta);
-        }
-      };
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index: number;
-        while ((index = buffer.indexOf('\n')) >= 0) {
-          handle(buffer.slice(0, index).replace(/\r$/, ''));
-          buffer = buffer.slice(index + 1);
-        }
-      }
-      if (buffer.trim()) handle(buffer.trim());
-      return text;
-    } catch (err) {
-      lastError = err;
-      if (signal?.aborted) throw err;
-      if (attempt < 2 && /fetch failed|network|ECONN|ETIMEDOUT/i.test(String(err))) {
-        await new Promise(resolve => setTimeout(resolve, 5000));
-        continue;
-      }
-      throw err;
     }
+    if (lastError) throw lastError;
+    whole += piece;
+    if (finish !== 'length' || !piece) return whole;
+    messages = [
+      ...messages,
+      { role: 'assistant', content: piece },
+      { role: 'user', content: CONTINUE_INSTRUCTION },
+    ];
   }
-  throw lastError ?? new Error('Smith did not answer');
+  return whole;
 }
 
 export type AnswerOptions = {
@@ -942,7 +960,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     };
     try {
       if (step.smithUrl) {
-        await streamSmithAnswer(step.smithUrl, instruction, options.contents, onDelta, options.signal, options.fetchImpl ?? fetch);
+        await streamSmithAnswer(step.smithUrl, instruction, options.contents, onDelta, options.signal, options.fetchImpl ?? fetch, build ? 8192 : 4096);
       } else {
         await streamGemini({
           apiKey: options.apiKey,
@@ -952,7 +970,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
           signal: options.signal,
           fetchImpl: options.fetchImpl,
           onDelta,
-          maxTokens: build ? 8192 : undefined,
+          maxTokens: build ? 16384 : undefined,
         });
       }
       // The model answered with text: done.
