@@ -76,7 +76,7 @@ export const CONTINUE_INSTRUCTION =
 /** Tries for a stream that fails before its first token. */
 const PRE_TOKEN_TRIES = 2;
 /** Times one answer may be continued after text has gone out. */
-const CONTINUE_TRIES = 4;
+const CONTINUE_TRIES = 8;
 const RETRY_PAUSE_MS = 400;
 
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

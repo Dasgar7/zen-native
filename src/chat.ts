@@ -105,7 +105,7 @@ export async function streamChat(opts: {
   if (opts.signal.aborted) onAbort();
   else opts.signal.addEventListener('abort', onAbort);
   armIdle();
-  const hardTimer = setTimeout(stopGuard, 420_000);
+  const hardTimer = setTimeout(stopGuard, 600_000);
 
   try {
     const res = await expoFetch(`${API_BASE}/api/chat`, {

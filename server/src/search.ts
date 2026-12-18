@@ -970,7 +970,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
           signal: options.signal,
           fetchImpl: options.fetchImpl,
           onDelta,
-          maxTokens: build ? 16384 : undefined,
+          maxTokens: build ? 32768 : 16384,
         });
       }
       // The model answered with text: done.
