@@ -17,7 +17,7 @@ import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type ChatMessage, type Source } from './src/chat';
 import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
-import { SourceBubbles, SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
+import { SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, GlassBackdrop, RoundButton, SendButton } from './src/BarButtons';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
 import { ThoughtCard } from './src/ThoughtCard';
@@ -1053,7 +1053,6 @@ function ZenApp({ session }: { session: Session }) {
         {item.searchNote && streaming && !hasProcess ? (
           <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
         ) : null}
-        {item.sources.length ? <SourceBubbles items={item.sources} /> : null}
         <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
         {item.html ? (
           <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
