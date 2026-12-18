@@ -5,6 +5,7 @@
  * The chat route calls answerWithSearch from here.
  */
 import { CONTINUE_INSTRUCTION, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
+import { buildArtifacts } from './artifacts.js';
 
 // ---- Live search: GNX Search 1.0, with free fallbacks ----------------------
 
@@ -672,15 +673,16 @@ export function userscriptInstruction(question: string): string {
   ].join('\n');
 }
 
-/** The instruction for a build request: write the working thing as one HTML file. */
+/** The instruction for Build mode: write the working thing, whole. */
 export function buildInstruction(question: string): string {
   return [
     `The user asked: "${question}".`,
-    'This is a build request. Build it now: write the complete, working result in your answer. Do not search the web and do not talk about how to build it. Never say you cannot.',
-    'Put one complete HTML file in a single ```html code block: all CSS in a <style> tag and all JS in a <script> tag, with no outside files, no CDN and no build step. It must open and run as is.',
-    'If it is a game, make it a real, fun, complete game: 3D or richly drawn 2D graphics with lighting, shadows, textures and animation, real sound with Web Audio, a main menu, pause, restart, score or state, and controls for both desktop (keyboard and mouse) and mobile (on-screen touch buttons or joystick).',
-    'Make it real and polished: a clear title, working controls and logic, a score or state counter where it fits, and a restart button. Do not leave placeholder or TODO code and do not stop halfway.',
-    'Keep it tidy and finish every part. After the code block, add one short sentence that says how to play or use it.',
+    'This is a build request. You are in Build mode. Build it now: write the complete, working result in your answer. Never say you cannot and never only explain how to build it.',
+    'For a web app, website, tool, userscript, game, animation or 3D scene: put one complete HTML file in a single ```html code block: all CSS in a <style> tag and all JS in a <script> tag, no build step. It must open and run as is with no outside files it needs. For 3D use WebGL or Canvas with real lighting, shadows, textures and smooth animation; never plain flat blocks.',
+    'For a full-stack app with a backend, APIs, database or secrets: write every file as its own block with this exact opening line and path: ```file path="server.js" ... ``` and ```file path="public/index.html" ... ```. Include server.js (or app.py), package.json, public files, README.md and .env.example with placeholder secret names (never real secrets). It must run with npm install and npm start. Two or more file blocks are zipped for the user to download.',
+    'For a drawing, logo, icon, chart, poster or vector art: write a complete standalone SVG in one ```svg code block with viewBox, real shapes, gradients and no external images.',
+    'For music or sound: include real Web Audio code. For any game: real, fun, complete gameplay with a main menu, pause, restart, score, sound, and controls for both desktop (keyboard and mouse) and mobile (touch buttons or joystick).',
+    'Make it polished and complete: working logic, clear design, no placeholder or TODO code, and never stop halfway. After the code, add one short sentence that says how to use it or what files came.',
   ].join('\n');
 }
 
@@ -783,7 +785,7 @@ async function streamSmithAnswer(
 ): Promise<{ text: string; truncated: boolean }> {
   let messages: Array<{ role: string; content: string }> = [
     { role: 'system', content: systemInstruction },
-    ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => part.text).join('\n\n') })),
+    ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => ('text' in part ? part.text : '[image]')).join('\n\n') })),
   ];
   let whole = '';
   // A long answer (a full game or page) can hit the token limit. Ask Smith to
@@ -893,7 +895,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   const question = options.question.trim();
   const prompt = isPromptRequest(question);
   const userscript = !prompt && isUserscriptRequest(question);
-  const build = !prompt && !userscript && isBuildRequest(question);
+  const build = options.mode === 'build' || (!prompt && !userscript && isBuildRequest(question));
   const writing = build || prompt || userscript;
   const doFetch = options.fetchImpl ?? fetch;
   let found: SearchResult | null = null;
@@ -993,6 +995,9 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
   }
   const file = build ? htmlFromAnswer(answer) : null;
   if (file) options.send({ type: 'file', name: file.name, title: file.title, content: file.content });
+  if (build) {
+    for (const artifact of buildArtifacts(answer)) options.send({ type: 'artifact', ...artifact });
+  }
   if (found && found.sources.length) {
     options.send({ type: 'sources', items: found.sources });
   }

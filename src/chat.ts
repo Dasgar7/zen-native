@@ -4,6 +4,8 @@ import type { ZenImage } from './imageapi';
 import type { HtmlFile } from './HtmlCard';
 
 export type Source = { url: string; title?: string; site?: string; logo?: string };
+export type Attachment = { id: string; kind: 'image' | 'video' | 'file'; name: string; uri: string; mimeType: string; data?: string; text?: string };
+export type BuildArtifact = { name: string; mime: string; content?: string; data?: string };
 export type Step = { id: string; kind: 'search' | 'page'; status: string; query?: string; url?: string; title?: string };
 export type ChatMessage = {
   id: string;
@@ -20,6 +22,10 @@ export type ChatMessage = {
   pendingImage?: string;
   /** A picture made on the phone and sent into the chat. */
   sentImageUri?: string;
+  /** Photos, videos and files the user attached to this message. */
+  attachments?: Attachment[];
+  /** Files Build mode delivered: a project zip or an SVG drawing. */
+  artifacts?: BuildArtifact[];
   /** The short status line the model wrote for the screen, e.g. "Searching the web". */
   searchNote?: string;
   /** Short thinking lines of the process block. */
@@ -78,13 +84,15 @@ type Handlers = {
   onMemory?: (line: string, topic: string) => void;
   /** The answer hit the output limit even after continuing. */
   onLimit?: () => void;
+  /** A file Build mode delivered (project zip or SVG). */
+  onArtifact?: (artifact: BuildArtifact) => void;
 };
 
 /** Streams a reply from Zen's /api/chat (AI SDK UI message stream over SSE). */
 export async function streamChat(opts: {
   token: string;
   threadId: string;
-  mode: 'instant' | 'think';
+  mode: 'instant' | 'think' | 'build';
   history: ChatMessage[];
   signal: AbortSignal;
   /** A saved chat id; the server writes both messages into it. */
@@ -93,8 +101,16 @@ export async function streamChat(opts: {
   assistantMessageId?: string;
 } & Handlers) {
   const messages = opts.history
-    .filter(m => m.text.trim() && !m.error)
-    .map(m => ({ id: m.id, role: m.role, parts: [{ type: 'text', text: m.text }] }));
+    .filter(m => (m.text.trim() || (m.attachments && m.attachments.length)) && !m.error)
+    .map(m => {
+      const parts: Array<Record<string, unknown>> = [];
+      if (m.text.trim()) parts.push({ type: 'text', text: m.text });
+      for (const a of m.attachments || []) {
+        if (a.kind === 'file' && a.text) parts.push({ type: 'file', name: a.name, text: a.text });
+        else if ((a.kind === 'image' || a.kind === 'video') && a.data) parts.push({ type: 'image', mimeType: a.mimeType, data: a.data, text: a.kind === 'video' ? `[Video: ${a.name}]` : `[Photo: ${a.name}]` });
+      }
+      return { id: m.id, role: m.role, parts };
+    });
   // The screen must never spin forever: 30 s with no data stops the call, and
   // 2 minutes stops it in any case.
   const guard = new AbortController();
@@ -172,6 +188,11 @@ export async function streamChat(opts: {
           break;
         case 'saved': opts.onSaved?.(Boolean(ev.saved)); break;
         case 'limit': opts.onLimit?.(); break;
+        case 'artifact':
+          if (typeof ev.name === 'string' && typeof ev.mime === 'string' && (typeof ev.content === 'string' || typeof ev.data === 'string')) {
+            opts.onArtifact?.({ name: ev.name, mime: ev.mime, ...(typeof ev.content === 'string' ? { content: ev.content } : {}), ...(typeof ev.data === 'string' ? { data: ev.data } : {}) });
+          }
+          break;
         case 'memory':
           if (typeof ev.topic === 'string') {
             opts.onMemory?.(typeof ev.line === 'string' && ev.line ? ev.line : `Updating memory… ${ev.topic}`, ev.topic);

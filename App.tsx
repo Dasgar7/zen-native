@@ -15,7 +15,10 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { GlassCircleButton, type ChatMode } from './NativeControls';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
-import { domainOf, newId, streamChat, type ChatMessage, type Source } from './src/chat';
+import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
+import { PlusSheet, type PlusAction } from './src/PlusSheet';
+import { pickFile, pickImage, pickVideo } from './src/attachments';
+import { ArtifactCard } from './src/ArtifactCard';
 import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
 import { SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, GlassBackdrop, RoundButton, SendButton } from './src/BarButtons';
@@ -39,8 +42,8 @@ import { ApiError, createChat, deleteChat, fetchMe, getChat, listChats, renameCh
 import { ACCENT } from './src/config';
 import { API_BASE } from './src/env';
 
-/** The message bar has three modes: a quick answer, a slower answer, a picture. */
-type AskMode = ChatMode | 'image';
+/** The message bar modes: quick answer, deep think, Build, and create an image. */
+type AskMode = ChatMode | 'image' | 'build';
 
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
@@ -295,6 +298,10 @@ function ZenApp({ session }: { session: Session }) {
     return () => clearTimeout(t);
   }, []);
   const [mode, setMode] = useState<AskMode>('fast');
+  /** The plus menu: photos, camera, files, videos and creation modes. */
+  const [plusOpen, setPlusOpen] = useState(false);
+  /** Photos, videos and files waiting to go with the next message. */
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
@@ -767,18 +774,21 @@ function ZenApp({ session }: { session: Session }) {
   }, [resumeAnswer]);
 
   const send = useCallback(async (override?: string, retry = false) => {
-    const text = (override ?? draft).trim();
-    if (!text || busy) return;
+    const typed = (override ?? draft).trim();
+    const attached = override === undefined || retry ? attachments : [];
+    if ((!typed && !attached.length) || busy) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     stopSpeaking();
     setDraft('');
-    if (mode === 'image') {
+    setAttachments([]);
+    const text = typed || (attached.some(a => a.kind === 'image' || a.kind === 'video') ? (mode === 'build' ? 'Build something from this.' : 'Look at this.') : 'Use this file.');
+    if (mode === 'image' && !attached.length) {
       await sendImage(text);
       return;
     }
     const uid = session.user.id;
     const token = session.token;
-    const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [] };
+    const userMsg: ChatMessage = { id: newId(), role: 'user', text, sources: [], steps: [], ...(attached.length ? { attachments: attached } : {}) };
     const assistantId = newId();
     // A retry keeps the user turn that is already on screen, and drops the
     // failed answer, so the list never shows the same question twice.
@@ -814,7 +824,7 @@ function ZenApp({ session }: { session: Session }) {
     try {
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
-        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : mode === 'build' ? 'build' : 'instant', history, signal: controller.signal,
         chatId: saveChatId,
         userMessageId: saveChatId ? userMsg.id : undefined,
         assistantMessageId: saveChatId ? assistantId : undefined,
@@ -835,6 +845,7 @@ function ZenApp({ session }: { session: Session }) {
         onRead: count => patch(m => ({ ...m, readCount: count })),
         onSources: items => patch(m => ({ ...m, sources: items })),
         onFile: file => patch(m => ({ ...m, html: file })),
+        onArtifact: artifact => patch(m => ({ ...m, artifacts: [...(m.artifacts || []), artifact] })),
         onLimit: () => patch(m => ({ ...m, limited: true })),
         onStep: step => {
           setStatus(step.kind === 'search' ? `Searching “${step.query || 'the web'}”` : `Reading ${domainOf(step.url || '')}`);
@@ -897,7 +908,7 @@ function ZenApp({ session }: { session: Session }) {
       if (!waiting) { loadThreads(); setTimeout(loadThreads, 2500); }
       if (!waiting && !PREVIEW_MODE && session.token && uid && chatId) void syncPending();
     }
-  }, [draft, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage, ensureChatForSend, syncPending, resumeAnswer]);
+  }, [draft, attachments, busy, messages, mode, currentId, session.user.id, session.token, loadThreads, stopSpeaking, sendImage, ensureChatForSend, syncPending, resumeAnswer]);
 
   const speak = useCallback((m: ChatMessage) => {
     tap();
@@ -937,7 +948,7 @@ function ZenApp({ session }: { session: Session }) {
     try {
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
-        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : 'instant', history, signal: controller.signal,
+        token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : mode === 'build' ? 'build' : 'instant', history, signal: controller.signal,
         chatId: saveChatId,
         userMessageId: saveChatId ? userMsg.id : undefined,
         assistantMessageId: saveChatId ? assistantId : undefined,
@@ -1023,9 +1034,45 @@ function ZenApp({ session }: { session: Session }) {
   const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
 
-  /** The plus orb: quick answer, slower answer, picture. */
+  /** The plus orb opens the menu: attach media or pick a creation mode. */
   const cycleMode = useCallback(() => {
-    setMode(m => (m === 'fast' ? 'thinking' : m === 'thinking' ? 'image' : 'fast'));
+    tap();
+    setPlusOpen(true);
+  }, []);
+
+  /** One choice from the plus menu. */
+  const onPlus = useCallback(async (action: PlusAction) => {
+    setPlusOpen(false);
+    try {
+      if (action === 'photos' || action === 'camera') {
+        const a = await pickImage(action);
+        if (a) setAttachments(list => [...list, a]);
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else if (action === 'videos') {
+        const a = await pickVideo();
+        if (a) setAttachments(list => [...list, a]);
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else if (action === 'files') {
+        const a = await pickFile();
+        if (a) setAttachments(list => [...list, a]);
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else if (action === 'create-images') {
+        setMode('image');
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else if (action === 'create-videos') {
+        setMode('build');
+        setDraft(d => (d.trim() ? d : 'Create a short video: '));
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else if (action === 'build') {
+        setMode('build');
+        setTimeout(() => inputRef.current?.focus(), 150);
+      } else {
+        setMode('thinking');
+        setTimeout(() => inputRef.current?.focus(), 150);
+      }
+    } catch (err) {
+      Alert.alert('Could not attach', err instanceof Error ? err.message : 'Try again.');
+    }
   }, []);
 
   const openEditor = useCallback((picture: ZenImage) => {
@@ -1103,7 +1150,22 @@ function ZenApp({ session }: { session: Session }) {
       );
     }
     if (item.role === 'user') {
-      return <View style={styles.userRow}><View style={styles.userBubble}><Text selectable style={styles.userText}>{item.text}</Text></View></View>;
+      return (
+        <View style={styles.userRow}>
+          <View style={styles.userBubble}>
+            {item.attachments && item.attachments.length ? (
+              <View style={styles.attachPreviews}>
+                {item.attachments.map(a => (
+                  a.kind === 'image'
+                    ? <Image key={a.id} source={{ uri: a.uri }} style={styles.attachPreviewImg} resizeMode="cover" />
+                    : <View key={a.id} style={styles.attachFileChip}><Text style={styles.attachFileText} numberOfLines={1}>{a.kind === 'video' ? '🎬 ' : '📄 '}{a.name}</Text></View>
+                ))}
+              </View>
+            ) : null}
+            {item.text ? <Text selectable style={styles.userText}>{item.text}</Text> : null}
+          </View>
+        </View>
+      );
     }
     const streaming = busy && item.id === lastAssistant?.id;
     const hasProcess = Boolean((item.thoughts && item.thoughts.length) || (item.found && item.found.length) || (item.memoryUpdates && item.memoryUpdates.length));
@@ -1140,6 +1202,7 @@ function ZenApp({ session }: { session: Session }) {
         {item.html ? (
           <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
         ) : null}
+        {(item.artifacts || []).map((artifact, ai) => <ArtifactCard key={`${item.id}-${ai}`} artifact={artifact} />)}
         {!streaming && !item.error && (item.limited || looksCut(item.text)) ? (
           <Pressable
             disabled={busy}
@@ -1312,9 +1375,22 @@ function ZenApp({ session }: { session: Session }) {
 
                 {/* Message bar, pinned to the bottom */}
                 <View style={styles.composerWrap}>
+                  {attachments.length ? (
+                    <View style={styles.attachRow}>
+                      {attachments.map(a => (
+                        <View key={a.id} style={styles.attachChip}>
+                          {a.kind === 'image' ? <Image source={{ uri: a.uri }} style={styles.attachThumb} resizeMode="cover" /> : <Text style={{ fontSize: 15 }}>{a.kind === 'video' ? '🎬' : '📄'}</Text>}
+                          <Text style={styles.attachChipText} numberOfLines={1}>{a.name}</Text>
+                          <Pressable onPress={() => setAttachments(list => list.filter(x => x.id !== a.id))} hitSlop={8} accessibilityLabel={`Remove ${a.name}`}>
+                            <Text style={styles.attachRemove}>✕</Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
                   {mode !== 'fast' ? (
                     <View style={styles.modePill} pointerEvents="none">
-                      <Text style={styles.modeText}>{mode === 'image' ? 'Image' : 'Thinking'}</Text>
+                      <Text style={styles.modeText}>{mode === 'image' ? 'Create image' : mode === 'build' ? 'Build' : 'Deep think'}</Text>
                     </View>
                   ) : null}
                   <View style={styles.barShadow}>
@@ -1342,7 +1418,7 @@ function ZenApp({ session }: { session: Session }) {
                       ) : null}
                       <View style={styles.barRow}>
                         <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                          <RoundButton size={40} label="Mode" onPress={cycleMode}>
+                          <RoundButton size={40} label="Open plus menu" onPress={cycleMode}>
                             <PlusGlyph size={20} />
                           </RoundButton>
                         </Animated.View>
@@ -1352,7 +1428,7 @@ function ZenApp({ session }: { session: Session }) {
                           onChangeText={setDraft}
                           onFocus={() => { setFocused(true); grow(1); }}
                           onBlur={() => { setFocused(false); grow(draft.trim() ? 1 : 0); }}
-                          placeholder={mode === 'image' ? 'Describe a picture' : 'Ask Zen'}
+                          placeholder={mode === 'image' ? 'Describe a picture' : mode === 'build' ? 'Describe what to build' : 'Ask Zen'}
                           placeholderTextColor={tall ? 'rgba(244,244,245,0.6)' : c.sub}
                           selectionColor="#0DB14B"
                           cursorColor="#0DB14B"
@@ -1373,7 +1449,7 @@ function ZenApp({ session }: { session: Session }) {
                         </Animated.View>
                       </View>
                       <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
-                        <BareButton size={44} label="Mode" onPress={cycleMode}>
+                        <BareButton size={44} label="Open plus menu" onPress={cycleMode}>
                           <PlusGlyph size={22} />
                         </BareButton>
                         <View style={{ flex: 1 }} />
@@ -1393,6 +1469,8 @@ function ZenApp({ session }: { session: Session }) {
           </Animated.View>
         </Animated.View>
       </View>
+
+      <PlusSheet visible={plusOpen} onClose={() => setPlusOpen(false)} onPick={onPlus} />
 
       {/* Sources sheet */}
       <Modal
@@ -1557,4 +1635,13 @@ const styles = StyleSheet.create({
   sentWrap: { marginTop: 8, marginBottom: 14, alignSelf: 'flex-start' },
   sentImage: { width: 240, height: 240, borderRadius: 18, backgroundColor: '#1C1C1F' },
   sentNote: { color: '#8E8E93', fontSize: 12, marginTop: 6 },
+  attachRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8, paddingHorizontal: 4 },
+  attachChip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(44,44,48,0.92)', borderRadius: 16, paddingHorizontal: 8, paddingVertical: 6, maxWidth: 210, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)' },
+  attachThumb: { width: 28, height: 28, borderRadius: 8 },
+  attachChipText: { color: '#F4F4F5', fontSize: 13, flexShrink: 1 },
+  attachRemove: { color: '#A1A1AA', fontSize: 13, paddingHorizontal: 2 },
+  attachPreviews: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6 },
+  attachPreviewImg: { width: 150, height: 150, borderRadius: 14 },
+  attachFileChip: { backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6, maxWidth: 220 },
+  attachFileText: { color: '#F4F4F5', fontSize: 13 },
 });

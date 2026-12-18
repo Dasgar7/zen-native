@@ -5,17 +5,22 @@
  * If SMITH_URL is set, GNX Smith (our own llama.cpp server) answers instead.
  */
 
-export type ChatMode = 'instant' | 'think';
+export type ChatMode = 'instant' | 'think' | 'build';
 
-/** A message as the app sends it: role plus text parts. */
-export type ChatMessageInput = { role?: string; parts?: Array<{ type?: string; text?: string }> };
+/** One part of a user message: text, an image (base64) or a file's text. */
+export type ChatPartInput = { type?: string; text?: string; mimeType?: string; data?: string; name?: string };
 
-export type GeminiContent = { role: 'user' | 'model'; parts: Array<{ text: string }> };
+/** A message as the app sends it: role plus text, image and file parts. */
+export type ChatMessageInput = { role?: string; parts?: ChatPartInput[] };
+
+export type GeminiPart = { text: string } | { inline_data: { mime_type: string; data: string } };
+export type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
 
 /** The model behind each app mode. */
 export const CHAT_MODELS: Record<ChatMode, string> = {
   instant: 'gemini-3.5-flash-lite',
   think: 'gemini-3.5-flash',
+  build: 'gemini-3.5-flash',
 };
 
 /** Today in Yerevan, so the model states the real date without a search. */
@@ -45,19 +50,30 @@ export function systemPrompt(name?: string): string {
 export function buildContents(messages: ChatMessageInput[]): GeminiContent[] {
   const out: GeminiContent[] = [];
   for (const message of messages) {
-    const text = (message.parts || [])
-      .filter(part => part && part.type === 'text' && typeof part.text === 'string')
-      .map(part => (part.text as string).trim())
-      .filter(Boolean)
-      .join('\n\n');
-    if (!text) continue;
     const role: 'user' | 'model' = message.role === 'assistant' ? 'model' : 'user';
+    const parts: GeminiPart[] = [];
+    for (const part of message.parts || []) {
+      if (!part) continue;
+      if (part.type === 'image' && role === 'user' && typeof part.data === 'string' && part.data.length > 40) {
+        const mime = typeof part.mimeType === 'string' && /^(image|video)\/[a-z0-9.+-]+$/i.test(part.mimeType) ? part.mimeType : 'image/jpeg';
+        const data = part.data.replace(/^data:[^,]+,/, '');
+        parts.push({ inline_data: { mime_type: mime, data } });
+        const label = (typeof part.text === 'string' ? part.text : '').trim();
+        if (label) parts.push({ text: label });
+      } else if (part.type === 'file' && role === 'user' && typeof part.text === 'string' && part.text.trim()) {
+        const name = typeof part.name === 'string' && part.name.trim() ? part.name.trim().slice(0, 120) : 'file';
+        parts.push({ text: `Attached file "${name}":\n${part.text.trim().slice(0, 60000)}` });
+      } else if ((!part.type || part.type === 'text') && typeof part.text === 'string' && part.text.trim()) {
+        parts.push({ text: part.text.trim() });
+      }
+    }
+    if (!parts.length) continue;
     const last = out[out.length - 1];
     if (last && last.role === role) {
       // Gemini expects turns to alternate, so same-role turns join into one.
-      last.parts.push({ text });
+      last.parts.push(...parts);
     } else {
-      out.push({ role, parts: [{ text }] });
+      out.push({ role, parts });
     }
   }
   // A reply needs a user turn first.
@@ -246,7 +262,7 @@ async function streamSmith(options: {
     { role: 'system', content: options.systemInstruction },
   ];
   for (const turn of options.contents) {
-    const text = turn.parts.map(p => p.text).join('\n\n').trim();
+    const text = turn.parts.map(p => ('text' in p ? p.text : '[image]')).join('\n\n').trim();
     if (!text) continue;
     messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
   }

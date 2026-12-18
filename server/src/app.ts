@@ -472,7 +472,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
 
   // ---- Chat ----
   // The app posts its message and reads one SSE stream of text deltas.
-  app.post('/api/chat', { bodyLimit: 1024 * 1024 }, async (request, reply) => {
+  app.post('/api/chat', { bodyLimit: 18 * 1024 * 1024 }, async (request, reply) => {
     // The app shows the plain "error" string, so these answers skip the shared
     // error handler and send a flat message.
     const header = request.headers.authorization || '';
@@ -496,7 +496,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const messages = Array.isArray(input.messages) ? (input.messages as ChatMessageInput[]) : [];
     const contents = buildContents(messages);
     if (!contents.length) return reply.status(400).send({ error: 'Send a message first.' });
-    const mode: ChatMode = input.mode === 'think' ? 'think' : 'instant';
+    const mode: ChatMode = input.mode === 'think' ? 'think' : input.mode === 'build' ? 'build' : 'instant';
     const threadId = typeof input.threadId === 'string' ? input.threadId.slice(0, 200) : '';
     const chatId = typeof input.chatId === 'string' && isChatId(input.chatId) ? input.chatId : undefined;
     const userText = typeof input.userMessage === 'string' && input.userMessage.trim() ? input.userMessage.trim() : lastUserQuestion(messages);
@@ -525,7 +525,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const controller = new AbortController();
 
     // Everything the process card needs is kept here and saved with the answer.
-    const captured: { thoughts: string[]; memoryUpdates: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown } = { thoughts: [], memoryUpdates: [] };
+    const captured: { thoughts: string[]; memoryUpdates: string[]; found?: unknown; sources?: unknown; readCount?: number; searchNote?: string; html?: unknown; artifacts?: unknown[] } = { thoughts: [], memoryUpdates: [] };
     let answer = '';
     let firstTextAt = 0;
     const write = (chunk: string) => {
@@ -546,6 +546,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
         case 'read': if (typeof event.count === 'number') captured.readCount = event.count; break;
         case 'sources': if (Array.isArray(event.items)) captured.sources = event.items; break;
         case 'file': if (typeof event.content === 'string') captured.html = { name: event.name, title: event.title, content: event.content }; break;
+        case 'artifact': if (typeof event.name === 'string') (captured.artifacts ||= []).push({ name: event.name, mime: event.mime, ...(typeof event.content === 'string' ? { content: event.content } : {}), ...(typeof event.data === 'string' ? { data: event.data } : {}) }); break;
         case 'status': if (typeof event.text === 'string') captured.searchNote = event.text; break;
       }
       write(`data: ${JSON.stringify(event)}\n\n`);
@@ -621,6 +622,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
           if (captured.readCount !== undefined) meta.readCount = captured.readCount;
           if (captured.searchNote) meta.searchNote = captured.searchNote;
           if (captured.html) meta.html = captured.html;
+          if (captured.artifacts?.length) meta.artifacts = captured.artifacts;
           if (captured.memoryUpdates.length) meta.memoryUpdates = captured.memoryUpdates;
           try {
             await chats.appendMessage(user.id, chatId, { id: assistantMessageId, role: 'assistant', content: answer.trim(), meta });
