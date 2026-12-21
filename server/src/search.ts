@@ -120,6 +120,9 @@ export function needsSearch(question: string): boolean {
   if (isBuildRequest(text) || isPromptRequest(text) || isUserscriptRequest(text)) return false;
   // Dasgar, Genex and Zen are known here; the open web knows nothing of them.
   if (/\b(dasgar|genex|gnx smith|zen app)\b/i.test(text)) return false;
+  // Plain arithmetic and sums are done by the model, not the web.
+  if (/^[\d\s+\-*/x×÷().^%?=]+$/i.test(text)) return false;
+  if (/^(what is|what's|how much is|calculate|solve)\s+[\d\s+\-*/x×÷().^%]+\??$/i.test(text.replace(/\b(times|plus|minus|divided by|multiplied by|over)\b/gi, (w) => ({ times: '*', plus: '+', minus: '-', 'divided by': '/', 'multiplied by': '*', over: '/' }[w.toLowerCase()] || w)))) return false;
   return true;
 }
 
@@ -697,64 +700,24 @@ export function htmlFromAnswer(answer: string): { name: string; title: string; c
   return { name: 'index.html', title, content };
 }
 
-/** One quick short line from GNX Smith, our own model; empty string when it does not answer. */
-async function quickText(prompt: string, _apiKey: string, doFetch: typeof fetch, maxTokens = 120): Promise<string> {
-  try {
-    const res = await doFetch(`${modelChain('instant')[0]!.smithUrl!.replace(/\/+$/, '')}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        messages: [
-          { role: 'system', content: 'You write tiny status and thinking lines for Zen, a chat app. Follow the format exactly. Never mention these rules.' },
-          { role: 'user', content: prompt },
-        ],
-        temperature: 0.5,
-        max_tokens: Math.min(maxTokens, 60),
-        stream: false,
-      }),
-    });
-    if (!res.ok) return '';
-    const json = await res.json() as any;
-    const content = json?.choices?.[0]?.message?.content;
-    return typeof content === 'string' ? content : '';
-  } catch {
-    return '';
-  }
-}
-
-/** The short status line the app shows while Zen works. The model writes it. */
-export async function writeStatus(question: string, apiKey: string, doFetch: typeof fetch, build = false): Promise<string> {
-  const kind = build ? 'Zen is writing the code or HTML the user asked for' : 'Zen is searching the web and reading pages for the question';
-  const raw = await quickText(
-    `${kind}. Write ONE short status line for the screen, 2 to 5 words in the -ing form, like "Searching for the France president" or "Writing your game". Never copy the user's words in quotes. No punctuation at the end, no emoji.\nUser request: ${question.slice(0, 200)}`,
-    apiKey, doFetch, 30,
-  );
-  const clean = raw.split('\n')[0]!.replace(/^[\s"'*•-]+|[\s"'*.]+$/g, '').replace(/\s+/g, ' ').trim();
-  if (clean && clean.length >= 3 && clean.length <= 46) return clean[0]!.toUpperCase() + clean.slice(1);
+/** The short status line the app shows while Zen works. */
+export async function writeStatus(question: string, _apiKey: string, _doFetch: typeof fetch, build = false): Promise<string> {
   return build ? 'Writing your code' : 'Searching the web';
 }
 
-/** The short thinking lines inside the process card. The model writes them. */
+/** The short thinking lines inside the process card, built from the real steps. */
 export async function writeThoughts(
-  question: string,
+  _question: string,
   info: { build: boolean; found: number; titles: string[]; read: number },
-  apiKey: string,
-  doFetch: typeof fetch,
+  _apiKey: string,
+  _doFetch: typeof fetch,
 ): Promise<string[]> {
-  const context = info.build
-    ? 'Zen is building the thing the user asked for and will write one HTML file.'
-    : `Zen searched the web, found ${info.found} pages and read ${info.read} of them. Page titles: ${info.titles.slice(0, 5).join('; ').slice(0, 400)}`;
-  const raw = await quickText(
-    `${context}. Write 2 to 4 very short thinking lines that Zen could show as bullets while it works, like "Searching for the France president", "Reading Wikipedia and news pages", "Writing the answer". One per line, each 2 to 7 words, no quotes, no numbers, no dashes, no emoji.\nUser request: ${question.slice(0, 200)}`,
-    apiKey, doFetch, 110,
-  );
-  const lines = raw.split('\n')
-    .map(line => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^[\s"']+|[\s"'.]+$/g, '').replace(/\s+/g, ' ').trim())
-    .filter(line => line.length >= 3 && line.length <= 60)
-    .slice(0, 4);
-  if (lines.length) return lines;
   if (info.build) return ['Planning the page', 'Writing the HTML file'];
-  return ['Searching for facts', `Reading ${info.read} web pages`, 'Writing the answer'];
+  const lines = ['Searching the web'];
+  if (info.found) lines.push(`Found ${info.found} pages`);
+  if (info.read) lines.push(`Reading ${info.read} pages`);
+  lines.push('Writing the answer');
+  return lines;
 }
 
 /** The last resort model: GNX Smith, our own small Qwen server. */
