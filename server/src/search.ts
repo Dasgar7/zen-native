@@ -927,7 +927,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
 
   if (writing) {
     statusText = prompt ? 'Writing your prompt' : userscript ? 'Writing your userscript' : await writeStatus(question, options.apiKey, doFetch, true);
-  } else if (needsSearch(question) && searchEnabled()) {
+  } else if (!identityQuestion(question) && needsSearch(question) && searchEnabled()) {
     const [result, line] = await Promise.all([
       liveSearch(question, doFetch).catch(() => null),
       writeStatus(question, options.apiKey, doFetch, false).catch(() => 'Searching the web'),
