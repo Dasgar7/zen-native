@@ -9,6 +9,9 @@ import { UserStore } from '../src/store.js';
 import { signSession } from '../src/token.js';
 import { ChatStore, isChatId, titleFromText } from '../src/chats.js';
 import { MemoryStore } from '../src/memorystore.js';
+import { FAKE_SMITH_URL, smithShim } from './smith-shim.js';
+
+process.env.SMITH_URL = FAKE_SMITH_URL;
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -114,7 +117,7 @@ async function harness() {
   );
   const store = new UserStore(dir);
   const chats = new ChatStore({ url: 'https://sb.test', serviceRoleKey: 'service-key' }, () => undefined, 2000, sb.fetchImpl);
-  const app = buildApp({ env, store, chats, memory: new MemoryStore(null), geminiFetch: fakeGemini, log: QUIET });
+  const app = buildApp({ env, store, chats, memory: new MemoryStore(null), geminiFetch: smithShim(fakeGemini), log: QUIET });
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   const userA = await store.create({ providers: ['phone'], phone: '+14155550101', name: 'Ada' });
   const userB = await store.create({ providers: ['phone'], phone: '+14155550102', name: 'Bob' });
@@ -250,7 +253,7 @@ test('a chat request with a broken store still answers and reports saved false',
   const store = new UserStore(dir);
   const down = (async () => { throw new Error('network down'); }) as unknown as typeof fetch;
   const chats = new ChatStore({ url: 'https://sb.test', serviceRoleKey: 'service-key' }, () => undefined, 500, down);
-  const app = buildApp({ env, store, chats, memory: new MemoryStore(null), geminiFetch: fakeGemini, log: QUIET });
+  const app = buildApp({ env, store, chats, memory: new MemoryStore(null), geminiFetch: smithShim(fakeGemini), log: QUIET });
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   try {
     const user = await store.create({ providers: ['phone'], phone: '+14155550103', name: 'Ada' });

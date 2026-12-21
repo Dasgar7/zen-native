@@ -13,6 +13,9 @@ import {
   classifyTopic, isOneOff, memoryFromCorrection, memoryFromFeedback, memoryGuidance, memoryLine,
   TOPIC_APP, TOPIC_GAME_LOOK, TOPIC_OWN_EDITS, TOPIC_WORDING, type MemoryView,
 } from '../src/memory.js';
+import { FAKE_SMITH_URL, smithShim } from './smith-shim.js';
+
+process.env.SMITH_URL = FAKE_SMITH_URL;
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -81,7 +84,7 @@ async function harness() {
     prompts.push(String(body.systemInstruction?.parts?.[0]?.text || ''));
     return new Response(sseAnswer('Here is the result.'), { status: 200, headers: { 'content-type': 'text/event-stream' } });
   }) as unknown as typeof fetch;
-  const app = buildApp({ env, store, chats: new ChatStore(null), memory, geminiFetch, log: QUIET });
+  const app = buildApp({ env, store, chats: new ChatStore(null), memory, geminiFetch: smithShim(geminiFetch), log: QUIET });
   const base = await app.listen({ port: 0, host: '127.0.0.1' });
   const userA = await store.create({ providers: ['phone'], phone: '+14155550201', name: 'Ada' });
   const userB = await store.create({ providers: ['phone'], phone: '+14155550202', name: 'Bob' });
@@ -294,7 +297,7 @@ test('a chat still answers when memory storage is down', async () => {
   const down = (async () => { throw new Error('network down'); }) as unknown as typeof fetch;
   const memory = new MemoryStore({ url: 'https://sb.test', serviceRoleKey: 'k' }, () => undefined, 300, down);
   const geminiFetch = (async () => new Response(sseAnswer('Still here.'), { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
-  const app = buildApp({ env, store, chats: new ChatStore(null), memory, geminiFetch, log: QUIET });
+  const app = buildApp({ env, store, chats: new ChatStore(null), memory, geminiFetch: smithShim(geminiFetch), log: QUIET });
   const base = await app.listen({ port: 0, host: '127.0.0.1' });
   try {
     const user = await store.create({ providers: ['phone'], phone: '+14155550203', name: 'Ada' });

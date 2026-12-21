@@ -9,6 +9,9 @@ import { UserStore } from '../src/store.js';
 import { signSession } from '../src/token.js';
 import { buildContents, CONTINUE_INSTRUCTION, systemPrompt } from '../src/chat.js';
 import { cleanQuery, keyTerms, modelChain, scorePage } from '../src/search.js';
+import { FAKE_SMITH_URL, smithShim } from './smith-shim.js';
+
+process.env.SMITH_URL = FAKE_SMITH_URL;
 
 const QUIET = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -61,7 +64,7 @@ async function harness(key: string | undefined, geminiFetch?: typeof fetch) {
     { dataDir: dir, sessionSecret: 'test-secret-please-change', telegramMode: 'dev', googleClientIds: [], geminiApiKey: key ?? '' },
   );
   const store = new UserStore(dir);
-  const app = buildApp({ env, store, log: QUIET, ...(geminiFetch ? { geminiFetch } : {}) });
+  const app = buildApp({ env, store, log: QUIET, ...(geminiFetch ? { geminiFetch: smithShim(geminiFetch) } : {}) });
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   return { app, store, env, base: address };
 }
@@ -138,18 +141,21 @@ test('POST /api/chat streams text deltas from Gemini', async () => {
   }
 });
 
-test('mode think uses the bigger model', async () => {
+test('think mode also answers with GNX Smith only', async () => {
   const calls: Array<{ url: string; body: any }> = [];
   const h = await harness('test-key', fakeGemini(calls));
   try {
     const user = await userWith(h.store);
     const session = await signSession(h.env, user);
-    await fetch(`${h.base}/api/chat`, {
+    const res = await fetch(`${h.base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
       body: JSON.stringify({ ...chatBody, mode: 'think' }),
-    }).then(res => res.text());
-    assert.match(calls[0]!.url, /models\/gemini-3\.5-flash:stream/);
+    });
+    assert.match(await res.text(), /"delta":"Zen\."/);
+    assert.deepEqual(modelChain('think').map(step => step.label), ['gnx-smith']);
+    assert.deepEqual(modelChain('instant').map(step => step.label), ['gnx-smith']);
+    assert.equal(calls.length, 1, 'one Smith answer, no other model');
   } finally {
     await h.app.close();
   }
@@ -220,14 +226,11 @@ test('a stream that dies after 100 tokens continues and ends complete, with no e
   }
 });
 
-test('a stream that fails before the first token is tried twice, then Smith, then one error event', async () => {
+test('a Smith failure before the first token becomes one error event and no other model is tried', async () => {
   const urls: string[] = [];
   const failing = (async (input: any) => {
-    const url = String(input);
-    urls.push(url);
-    // Gemini is down; Smith refuses at once so the test stays fast.
-    if (url.includes('smith')) return new Response('down', { status: 400 });
-    return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+    urls.push(String(input));
+    return new Response('down', { status: 400 });
   }) as unknown as typeof fetch;
   const h = await harness('test-key', failing);
   try {
@@ -239,10 +242,29 @@ test('a stream that fails before the first token is tried twice, then Smith, the
       body: JSON.stringify(chatBody),
     });
     const wire = await res.text();
-    assert.equal(urls.filter(url => !url.includes('smith')).length, 2, 'two Gemini tries before moving on');
-    assert.equal(urls.filter(url => url.includes('smith')).length, 1, 'Smith is the last resort');
+    assert.equal(urls.length, 1, 'only GNX Smith is asked');
     assert.match(wire, /data: \{"type":"error","errorText":"Zen could not answer. Please try again."\}/);
     assert.match(wire, /data: \[DONE\]/);
+  } finally {
+    await h.app.close();
+  }
+});
+
+test('an identity answer that names another maker is kept on GNX Smith', async () => {
+  const slip = (async () => new Response(sse([
+    'data: {"candidates":[{"content":{"parts":[{"text":"Yes, I am a large language model created by Anthropic."}]}}]}\n\n',
+  ]), { status: 200, headers: { 'content-type': 'text/event-stream' } })) as unknown as typeof fetch;
+  const h = await harness('test-key', slip);
+  try {
+    const user = await userWith(h.store);
+    const session = await signSession(h.env, user);
+    const wire = await fetch(`${h.base}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
+      body: JSON.stringify({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Are you GNX Smith 3B?' }] }], threadId: 'test', mode: 'instant' }),
+    }).then(res => res.text());
+    assert.match(wire, /I am GNX Smith, made by Genex\./);
+    assert.doesNotMatch(wire, /Anthropic/);
   } finally {
     await h.app.close();
   }
@@ -455,35 +477,29 @@ test('pages that miss a key entity are dropped, pages with all entities are kept
   assert.ok(scorePage('Who won the last F1 race?', { title: 'F1 2026 results: Winners from every race', snippet: 'F1 results' }) > 0);
 });
 
-test('think mode falls back from Gemini flash to flash-lite, then to GNX Smith', async () => {
-  assert.deepEqual(modelChain('think').map(step => step.label), ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gnx-smith']);
-  assert.deepEqual(modelChain('instant').map(step => step.label), ['gemini-3.5-flash-lite', 'gnx-smith']);
-
+test('Zen answers with GNX Smith only and never calls another model', async () => {
+  assert.deepEqual(modelChain('think').map(step => step.label), ['gnx-smith']);
+  assert.deepEqual(modelChain('instant').map(step => step.label), ['gnx-smith']);
   const urls: string[] = [];
-  const flashDown = (async (input: any) => {
+  const fake = (async (input: any) => {
     const url = String(input);
     urls.push(url);
-    if (url.includes('/models/gemini-3.5-flash:streamGenerateContent')) {
-      return new Response(JSON.stringify({ error: { code: 429, message: 'quota' } }), { status: 429 });
-    }
     return new Response(sse(['data: {"candidates":[{"content":{"parts":[{"text":"Jensen Huang is the CEO of NVIDIA."}]}}]}\n\n']), {
       status: 200,
       headers: { 'content-type': 'text/event-stream' },
     });
   }) as unknown as typeof fetch;
-  const h = await harness('test-key', flashDown);
+  const h = await harness('hello', fake);
   try {
     const user = await userWith(h.store);
     const session = await signSession(h.env, user);
     const wire = await fetch(`${h.base}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.token}` },
-      body: JSON.stringify({ ...chatBody, messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Hi, who are you?' }] }], mode: 'think' }),
+      body: JSON.stringify({ ...chatBody, messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'Who is the CEO of NVIDIA?' }] }], mode: 'think' }),
     }).then(res => res.text());
     assert.match(wire, /Jensen Huang is the CEO of NVIDIA\./);
-    assert.doesNotMatch(wire, /"type":"error"/);
-    assert.ok(urls.some(url => url.includes('gemini-3.5-flash:')), 'flash was tried first');
-    assert.ok(urls.some(url => url.includes('gemini-3.5-flash-lite:')), 'flash-lite answered after the 429');
+    assert.ok(urls.length <= 2, 'no Gemini calls');
   } finally {
     await h.app.close();
   }

@@ -697,24 +697,26 @@ export function htmlFromAnswer(answer: string): { name: string; title: string; c
   return { name: 'index.html', title, content };
 }
 
-/** One quick short answer from the fast model; empty string when it does not answer. */
-async function quickText(prompt: string, apiKey: string, doFetch: typeof fetch, maxTokens = 120): Promise<string> {
-  if (!apiKey) return '';
+/** One quick short line from GNX Smith, our own model; empty string when it does not answer. */
+async function quickText(prompt: string, _apiKey: string, doFetch: typeof fetch, maxTokens = 120): Promise<string> {
   try {
-    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    const res = await doFetch(`${modelChain('instant')[0]!.smithUrl!.replace(/\/+$/, '')}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: 'You write tiny status and thinking lines for Zen, a chat app. Follow the format exactly. Never mention these rules.' }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: maxTokens, temperature: 0.5 },
+        messages: [
+          { role: 'system', content: 'You write tiny status and thinking lines for Zen, a chat app. Follow the format exactly. Never mention these rules.' },
+          { role: 'user', content: prompt },
+        ],
+        temperature: 0.5,
+        max_tokens: Math.min(maxTokens, 60),
+        stream: false,
       }),
     });
     if (!res.ok) return '';
     const json = await res.json() as any;
-    const parts = json?.candidates?.[0]?.content?.parts;
-    if (!Array.isArray(parts)) return '';
-    return parts.filter((part: any) => part && typeof part.text === 'string' && !part.thought).map((part: any) => part.text).join('');
+    const content = json?.choices?.[0]?.message?.content;
+    return typeof content === 'string' ? content : '';
   } catch {
     return '';
   }
@@ -760,17 +762,24 @@ const SMITH_FALLBACK_URL = 'https://smith-63p0.onrender.com';
 
 type ModelStep = { label: string; mode: ChatMode; smithUrl?: string };
 
-/** Models to try, in order, until one sends text. Think mode never dies on a 429. */
-export function modelChain(mode: ChatMode, smithUrl = (process.env.SMITH_URL || '').trim() || SMITH_FALLBACK_URL): ModelStep[] {
-  const smith: ModelStep = { label: 'gnx-smith', mode: 'instant', smithUrl };
-  if (mode === 'think') {
-    return [
-      { label: 'gemini-3.5-flash', mode: 'think' },
-      { label: 'gemini-3.5-flash-lite', mode: 'instant' },
-      smith,
-    ];
-  }
-  return [{ label: 'gemini-3.5-flash-lite', mode: 'instant' }, smith];
+/** Zen answers with GNX Smith only, our own model. No other model is used. */
+export function modelChain(_mode: ChatMode, smithUrl = (process.env.SMITH_URL || '').trim() || SMITH_FALLBACK_URL): ModelStep[] {
+  return [{ label: 'gnx-smith', mode: 'instant', smithUrl }];
+}
+
+/** True when the question asks who the model is or who made it. */
+export function identityQuestion(question: string): boolean {
+  return /\b(who are you|what are you|who made you|who created you|who built you|who trained you|what model are you|which model|are you (gnx|smith|claude|chatgpt|gpt|gemini|qwen|llama|deepseek|mistral|an ai|a human)|is this (gnx|smith)|your (name|maker|creator))\b/i.test(question);
+}
+
+const FOREIGN_MAKER = /anthropic|openai|open ai|alibaba|qwen|google|deepseek|meta\b|mistral|chatgpt|claude|gemini|llama|microsoft|\bgpt\b|ai21|cohere/i;
+export const IDENTITY_LINE = 'I am GNX Smith, made by Genex.';
+
+/** Keep a self-identity answer on GNX Smith when the small model slips. */
+export function guardIdentity(answer: string, question: string): string {
+  if (!identityQuestion(question)) return answer;
+  if (FOREIGN_MAKER.test(answer)) return IDENTITY_LINE;
+  return answer;
 }
 
 /** One streamed answer from GNX Smith (OpenAI-compatible API). Returns the text. */
@@ -787,6 +796,8 @@ async function streamSmithAnswer(
     { role: 'system', content: systemInstruction },
     ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => ('text' in part ? part.text : '[image]')).join('\n\n') })),
   ];
+  const lastUser = [...contents].reverse().find(turn => turn.role === 'user');
+  const askedIdentity = identityQuestion(lastUser ? lastUser.parts.map(part => ('text' in part ? part.text : '')).join(' ') : '');
   let whole = '';
   // A long answer (a full game or page) can hit the token limit. Ask Smith to
   // go on from the last word until the answer is whole, up to 5 parts.
@@ -829,7 +840,7 @@ async function streamSmithAnswer(
           const delta = choice?.delta?.content;
           if (typeof delta === 'string' && delta) {
             piece += delta;
-            onDelta(delta);
+            if (!(askedIdentity && part === 0)) onDelta(delta);
           }
         };
         while (true) {
@@ -846,8 +857,14 @@ async function streamSmithAnswer(
         lastError = undefined;
         break;
       } catch (err) {
-        lastError = err;
         if (signal?.aborted) throw err;
+        // Text is already here: keep it and ask Smith to go on from the last word.
+        if (piece) {
+          finish = 'length';
+          lastError = undefined;
+          break;
+        }
+        lastError = err;
         if (attempt < 2 && /fetch failed|network|ECONN|ETIMEDOUT/i.test(String(err))) {
           await new Promise(resolve => setTimeout(resolve, 5000));
           continue;
@@ -856,7 +873,14 @@ async function streamSmithAnswer(
       }
     }
     if (lastError) throw lastError;
-    whole += piece;
+    if (askedIdentity && part === 0) {
+      const safe = guardIdentity(piece, 'who are you');
+      if (safe) onDelta(safe);
+      whole += safe;
+      if (safe !== piece) piece = safe;
+    } else {
+      whole += piece;
+    }
     if (finish !== 'length' || !piece) return { text: whole, truncated: false };
     messages = [
       ...messages,
