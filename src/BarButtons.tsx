@@ -1,71 +1,64 @@
 import React from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { BlurView } from 'expo-blur';
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 /** The brand green: the send button when there is text to send. */
 export const SEND_GREEN = '#0DB14B';
 
 const isIOS = Platform.OS === 'ios';
-export const nativeGlass = isIOS && (() => { try { return isLiquidGlassAvailable(); } catch { return false; } })();
 
 /**
- * The glass behind the bar and its round buttons. It uses the same layers as
- * the top header buttons, so the bar, the plus button and the voice button
- * look exactly like them: real Liquid Glass on iOS 26+, a real blur with a
- * light wash on older iOS. There is no solid fill, so what is behind shows.
+ * The soft frosted fill behind the bar. It is the same glass as the round
+ * header buttons: a visible soft grey panel with a light top sheen and a
+ * hairline edge, drawn by hand so it never turns invisible on any iOS version.
  */
-export function GlassBackdrop({ radius, interactive, light }: { radius: number; interactive?: boolean; light?: boolean }) {
+export function GlassBackdrop({ radius, light }: { radius: number; light?: boolean }) {
   const shape = { position: 'absolute' as const, left: 0, top: 0, right: 0, bottom: 0, borderRadius: radius };
-  if (nativeGlass) {
-    return <GlassView glassEffectStyle="regular" colorScheme={light ? 'light' : 'dark'} isInteractive={interactive} style={shape} pointerEvents="none" />;
-  }
   return (
     <>
-      <View pointerEvents="none" style={[shape, { backgroundColor: light ? 'rgba(255,255,255,0.4)' : 'rgba(22,22,24,0.28)' }]} />
-      <BlurView pointerEvents="none" tint={light ? 'light' : 'dark'} intensity={50} style={shape} />
-      <View pointerEvents="none" style={[shape, { backgroundColor: light ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.06)' }]} />
-      <View pointerEvents="none" style={[shape, styles.rim]} />
+      <View pointerEvents="none" style={[shape, { backgroundColor: light ? 'rgba(244,244,246,0.82)' : 'rgba(40,40,44,0.82)' }]} />
+      <Svg pointerEvents="none" style={shape} width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="zenBarSheen" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={light ? 0.4 : 0.1} />
+            <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.0} />
+          </LinearGradient>
+        </Defs>
+        <Rect x={0} y={0} width="100%" height="100%" fill="url(#zenBarSheen)" />
+      </Svg>
+      <View pointerEvents="none" style={[shape, styles.rim, light && { borderColor: 'rgba(0,0,0,0.08)' }]} />
     </>
   );
 }
 
-/**
- * The glass of a round button. Same layers as the top header buttons: a fixed
- * pixel frame with a light base, blur, wash, a top sheen and a thin light arc.
- * Nothing scales or reshapes it, so it stays a clean circle.
- */
+/** The soft frosted fill of a round button: soft grey, a top sheen, a thin light arc. */
 function CircleGlass({ size }: { size: number }) {
   const r = size / 2;
   const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size, borderRadius: r };
-  if (nativeGlass) {
-    return <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive style={layer} pointerEvents="none" />;
-  }
+  const gid = `zenBarCircleSheen${size}`;
   return (
     <>
       <View pointerEvents="none" style={[layer, styles.circleBase]} />
-      <BlurView tint="dark" intensity={50} style={layer} pointerEvents="none" />
-      <View pointerEvents="none" style={[layer, styles.circleWash]} />
       <Svg pointerEvents="none" style={layer} width={size} height={size}>
         <Defs>
-          <LinearGradient id="zenBarCircleSheen" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
-            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
+          <LinearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.22} />
+            <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.05} />
+            <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0} />
           </LinearGradient>
         </Defs>
-        <Rect x={0} y={0} width={size} height={size} fill="url(#zenBarCircleSheen)" />
+        <Rect x={0} y={0} width={size} height={size} fill={`url(#${gid})`} />
       </Svg>
       <Svg pointerEvents="none" style={layer} width={size} height={size} viewBox="0 0 48 48">
-        <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={1} fill="none" strokeLinecap="round" />
+        <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.28} strokeWidth={1} fill="none" strokeLinecap="round" />
       </Svg>
     </>
   );
 }
 
 /** A round glass button (the closed bar). Fixed square frame so it always stays a clean circle. */
-export function RoundButton({ size = 40, label, onPress, children }: {
-  size?: number; label: string; onPress: () => void; children: React.ReactNode;
+export function RoundButton({ size = 40, label, onPress, children, light }: {
+  size?: number; label: string; onPress: () => void; children: React.ReactNode; light?: boolean;
 }) {
   const radius = size / 2;
   return (
@@ -76,7 +69,7 @@ export function RoundButton({ size = 40, label, onPress, children }: {
       hitSlop={6}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
-        opacity: pressed ? 0.7 : 1,
+        opacity: pressed ? 0.75 : 1,
       }]}
     >
       <CircleGlass size={size} />
@@ -132,7 +125,7 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 
 /**
  * The button at the right edge of the bar.
- * Empty in the closed bar: round glass with the voice bars.
+ * Empty in the closed bar: round soft glass with the voice bars.
  * With text: solid logo green. In the open tall bar empty: a plain glass circle with a dim arrow.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
@@ -157,7 +150,7 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
           borderWidth: hasText && !busy ? StyleSheet.hairlineWidth : 0,
           borderColor: hasText ? SEND_GREEN : 'transparent',
           shadowColor: '#000000', shadowOpacity: hasText ? 0.28 : 0, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
-          opacity: pressed ? 0.75 : 1,
+          opacity: pressed ? 0.78 : 1,
         },
       ]}
     >
@@ -176,7 +169,6 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
 }
 
 const styles = StyleSheet.create({
-  rim: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.22)' },
-  circleBase: { backgroundColor: 'rgba(22,22,24,0.28)' },
-  circleWash: { backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.22)' },
+  rim: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.16)' },
+  circleBase: { backgroundColor: 'rgba(66,66,70,0.72)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
 });

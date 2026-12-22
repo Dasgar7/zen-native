@@ -99,15 +99,14 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
 }
 
 /**
- * Perfectly round header button (fixed square frame, so it can never stretch into an oval).
- * Liquid Glass on iOS 26+. On older iOS the button is built by hand from the same
- * layers Apple uses: blur, a light wash, a top sheen, a hairline edge and a shadow.
+ * Perfectly round soft glass button. Built by hand so it looks the same on
+ * every iOS version and never changes shape: a soft grey frosted fill, a top
+ * sheen, a thin light arc and a hairline edge. It only fades on press.
  */
 export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
   /** A custom icon. When given, it replaces the system image. */
   children?: React.ReactNode;
-  /** Drop the blur while the screen slides: a blur that moves can smear. */
   reduceTransparency?: boolean;
 }) {
   const r = size / 2;
@@ -115,28 +114,12 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   const setPress = (to: number) => {
     Animated.timing(press, { toValue: to, duration: 120, useNativeDriver: true }).start();
   };
-  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.8] });
+  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.82] });
   const icon = children ?? (isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
     : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>);
-
-  // A native Liquid Glass view that moves with the screen is redrawn as a soft
-  // blob, and scaling it on press bends its edge. So on iOS 26+ the button is a
-  // still native glass circle that only fades on press, and while the screen
-  // slides it becomes the hand-built circle below, which moves as a clean disk.
-  if (glass && !reduceTransparency) {
-    const frame: ViewStyle = { width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' };
-    return (
-      <Pressable onPress={() => { tap(); onPress(); }} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
-        style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.75 : 1 }]}>
-        <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive style={frame}>{icon}</GlassView>
-      </Pressable>
-    );
-  }
-
-  // The shadow sits on a fixed frame. The glass layers keep a fixed pixel size
-  // and are never stretched, so the circle stays round while a screen slides.
-  const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size };
+  const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size, borderRadius: r };
+  const gid = `zenCircleSheen${size}`;
   return (
     <Animated.View style={[styles.circleShadow, { width: size, height: size, borderRadius: r }]}>
       <Animated.View style={{ width: size, height: size, borderRadius: r, opacity }}>
@@ -149,22 +132,19 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
           hitSlop={6}
           style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}
         >
-          {/* A very light base keeps the blur steady when content moves behind it. */}
-          <View pointerEvents="none" style={[layer, styles.circleBase, { borderRadius: r }]} />
-          {reduceTransparency ? null : <BlurView tint="dark" intensity={50} style={[layer, { borderRadius: r }]} pointerEvents="none" />}
-          <View pointerEvents="none" style={[layer, styles.circleWash, { borderRadius: r }]} />
+          <View pointerEvents="none" style={[layer, styles.circleBase]} />
           <Svg pointerEvents="none" style={layer} width={size} height={size}>
             <Defs>
-              <LinearGradient id="zenCircleSheen" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.2} />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
+              <LinearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.22} />
+                <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.05} />
+                <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.0} />
               </LinearGradient>
             </Defs>
-            <Rect x={0} y={0} width={size} height={size} fill="url(#zenCircleSheen)" />
+            <Rect x={0} y={0} width={size} height={size} fill={`url(#${gid})`} />
           </Svg>
-          {/* A thin arc near the top catches the light like Apple's glass edge. */}
           <Svg pointerEvents="none" style={layer} width={size} height={size} viewBox="0 0 48 48">
-            <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.25} strokeWidth={1} fill="none" strokeLinecap="round" />
+            <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.28} strokeWidth={1} fill="none" strokeLinecap="round" />
           </Svg>
           {icon}
         </Pressable>
@@ -198,12 +178,10 @@ export function SendButton({ onPress, onStop, isDisabled, busy, size = 44 }: {
 }
 
 const styles = StyleSheet.create({
-  // Soft drop shadow under the hand-built glass circle, plus elevation on Android.
-  circleShadow: { shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
-  // Hairline light edge only; there is no solid fill and no grey border.
-  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.22)' },
-  circleBase: { backgroundColor: 'rgba(22,22,24,0.28)' },
-  circleWash: { backgroundColor: 'rgba(255,255,255,0.06)' },
+  // Soft drop shadow under the glass circle, plus elevation on Android.
+  circleShadow: { shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
+  circleBase: { backgroundColor: 'rgba(66,66,70,0.72)' },
 });
 
 /** "+" button that opens a native menu (mode picker now, uploads later). */
