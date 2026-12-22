@@ -680,11 +680,16 @@ export function userscriptInstruction(question: string): string {
 export function buildInstruction(question: string): string {
   return [
     `The user asked: "${question}".`,
-    'This is a build request. You are in Build mode. Build it now: write the complete, working result in your answer. Never say you cannot and never only explain how to build it.',
-    'For a web app, website, tool, userscript, game, animation or 3D scene: put one complete HTML file in a single ```html code block: all CSS in a <style> tag and all JS in a <script> tag, no build step. It must open and run as is with no outside files it needs. For 3D use WebGL or Canvas with real lighting, shadows, textures and smooth animation; never plain flat blocks.',
+    'This is a build request. Build it now in one complete working HTML file in one ```html code block. All CSS in <style>, all JS in <script>, no build step, no outside files. Start the code at once and keep it tight: no comments, no blank-line padding, so it finishes fast.',
+    'Make it look like a real modern app, not a demo page. Use a dark theme with the real colors of the site or product asked for, a sticky top bar with a logo mark, a search field and round icon buttons, a horizontal row of rounded filter chips, and a scrollable grid of cards with rounded corners.',
+    'Every card needs a real picture: draw thumbnails with CSS gradients, SVG shapes or emoji art, a duration badge in the corner, and a title, channel line and view count under it. Never use plain text links or bullet lists as content.',
+    'A real video app or clone needs: a home feed of video cards, a search that filters the cards as you type, a short or tall bottom navigation bar with icons (Home, Shorts, +, Subscriptions, You), a dark video watch view that plays a moving CSS animation or sample clip in the player, like, share and comment buttons, and a working upload button that adds a new card. Tapping a card opens the player and a back button returns home.',
+    'A social app needs a feed, stories row, like and comment buttons, and a profile tab. A store needs product cards with prices and a cart. A chat app needs message bubbles and a working send box. Choose the screens the real app has.',
+    'Use simple inline SVG or Unicode icons, rem units, flexbox and grid, and media queries so it looks right on a phone. Add small lively transitions, hover states and keyboard or touch input.',
+    'For a 3D game or scene use WebGL or Canvas with real lighting, shadows, textures and smooth animation; never plain flat blocks, and add a menu, pause, score, sound and desktop plus mobile controls.',
     'For a full-stack app with a backend, APIs, database or secrets: write every file as its own block with this exact opening line and path: ```file path="server.js" ... ``` and ```file path="public/index.html" ... ```. Include server.js (or app.py), package.json, public files, README.md and .env.example with placeholder secret names (never real secrets). It must run with npm install and npm start. Two or more file blocks are zipped for the user to download.',
     'For a drawing, logo, icon, chart, poster or vector art: write a complete standalone SVG in one ```svg code block with viewBox, real shapes, gradients and no external images.',
-    'For music or sound: include real Web Audio code. For any game: real, fun, complete gameplay with a main menu, pause, restart, score, sound, and controls for both desktop (keyboard and mouse) and mobile (touch buttons or joystick).',
+    'For music or sound: include real Web Audio code.',
     'Make it polished and complete: working logic, clear design, no placeholder or TODO code, and never stop halfway. After the code, add one short sentence that says how to use it or what files came.',
   ].join('\n');
 }
