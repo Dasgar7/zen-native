@@ -1596,7 +1596,7 @@ const styles = StyleSheet.create({
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: '#1C1C1F', alignItems: 'center', justifyContent: 'center' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  bar: { backgroundColor: 'rgba(28,28,32,0.92)', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
+  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
   barSecond: { overflow: 'hidden', gap: 4 },

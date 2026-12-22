@@ -115,17 +115,20 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   const setPress = (to: number) => {
     Animated.timing(press, { toValue: to, duration: 120, useNativeDriver: true }).start();
   };
-  const scale = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] });
-  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.9] });
+  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.8] });
   const icon = children ?? (isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
     : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>);
 
-  if (glass) {
+  // A native Liquid Glass view that moves with the screen is redrawn as a soft
+  // blob, and scaling it on press bends its edge. So on iOS 26+ the button is a
+  // still native glass circle that only fades on press, and while the screen
+  // slides it becomes the hand-built circle below, which moves as a clean disk.
+  if (glass && !reduceTransparency) {
     const frame: ViewStyle = { width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' };
     return (
       <Pressable onPress={() => { tap(); onPress(); }} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}
-        style={({ pressed }) => [{ width: size, height: size, borderRadius: r, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
+        style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.75 : 1 }]}>
         <GlassView glassEffectStyle="regular" colorScheme="dark" isInteractive style={frame}>{icon}</GlassView>
       </Pressable>
     );
@@ -136,7 +139,7 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
   const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size };
   return (
     <Animated.View style={[styles.circleShadow, { width: size, height: size, borderRadius: r }]}>
-      <Animated.View style={{ width: size, height: size, borderRadius: r, transform: [{ scale }], opacity }}>
+      <Animated.View style={{ width: size, height: size, borderRadius: r, opacity }}>
         <Pressable
           onPress={() => { tap(); onPress(); }}
           onPressIn={() => setPress(1)}
