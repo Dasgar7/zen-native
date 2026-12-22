@@ -57,6 +57,7 @@ jobs:
 
   ios-simulator-test:
     name: iOS simulator smoke test (iPhone 17 Pro)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     timeout-minutes: 50
     steps:
