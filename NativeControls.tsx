@@ -1,7 +1,7 @@
 import React from 'react';
 import { Platform, Pressable, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { Host, Button, Menu } from '@expo/ui/swift-ui';
-import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod } from '@expo/ui/swift-ui/modifiers';
+import { Host, Button, Menu, VStack, Capsule, Image as SwiftUIImage } from '@expo/ui/swift-ui';
+import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod, frame, foregroundStyle, font } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path, Rect } from 'react-native-svg';
@@ -103,7 +103,27 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
  * Round native glass button. Real interactive Apple Liquid Glass on iOS 26+,
  * chrome-material blur elsewhere.
  */
-export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 44, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
+/**
+ * Claude-style two-line menu icon, drawn natively in SwiftUI: top line longer, bottom
+ * line shorter, both left-aligned with rounded caps.
+ */
+export function TwoLineMenuLabel({ color = '#FFFFFF' }: { color?: string }) {
+  return (
+    <VStack alignment="leading" spacing={6}>
+      <Capsule cornerStyle="circular" modifiers={[frame({ width: 18, height: 2 }), foregroundStyle(color)]} />
+      <Capsule cornerStyle="circular" modifiers={[frame({ width: 11.5, height: 2 }), foregroundStyle(color)]} />
+    </VStack>
+  );
+}
+
+/** SF Symbol drawn natively as a SwiftUI button label, sized and weighted to match Claude's header icons. */
+export function SymbolLabel({ systemName, size = 19, color = '#FFFFFF' }: { systemName: string; size?: number; color?: string }) {
+  return <SwiftUIImage systemName={systemName as any} modifiers={[font({ size, weight: 'medium' }), foregroundStyle(color)]} />;
+}
+
+export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 44, iconSize = 20, color = '#F4F4F5', nativeIcon, children, reduceTransparency }: {
+  /** A custom native SwiftUI label rendered inside the real `.buttonStyle(.glass)` button on iOS 26+. */
+  nativeIcon?: React.ReactNode;
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
   /** A custom icon. When given, it replaces the system image. */
   children?: React.ReactNode;
@@ -118,6 +138,7 @@ export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 4
       onPress={onPress}
       label={label}
       systemImage={systemImage}
+      nativeLabel={nativeIcon}
       width={size}
       height={size}
       radius={size / 2}

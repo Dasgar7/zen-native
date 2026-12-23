@@ -20,7 +20,7 @@ import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
 import {
-  buttonBorderShape, buttonStyle, controlSize, disabled as disabledMod, labelStyle, tint,
+  accessibilityLabel, buttonBorderShape, buttonStyle, controlSize, disabled as disabledMod, labelStyle, tint,
 } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 
@@ -192,11 +192,16 @@ export function GlassSurface({
  * giving Apple's genuine iOS 26 gel-stretch, soft-swipe interaction, and specular refraction.
  */
 export function GlassButton({
-  onPress, label, systemImage, width, height, radius, light, disabled, hitSlop = 6, prominent, tintColor, fallbackBg, forceFallback, style, children,
+  onPress, label, systemImage, nativeLabel, width, height, radius, light, disabled, hitSlop = 6, prominent, tintColor, fallbackBg, forceFallback, style, children,
 }: {
   onPress: () => void;
   label: string;
   systemImage?: string;
+  /**
+   * Custom SwiftUI label (e.g. the two-line Claude menu icon) drawn inside the real native
+   * SwiftUI `.buttonStyle(.glass)` button on iOS 26+. Takes priority over `systemImage`.
+   */
+  nativeLabel?: React.ReactNode;
   width: number;
   height: number;
   radius: number;
@@ -211,24 +216,27 @@ export function GlassButton({
   children?: React.ReactNode;
 }) {
   const glass = useLiquidGlass(forceFallback);
-  if (glass && systemImage) {
+  if (glass && (systemImage || nativeLabel)) {
     const ctrlSize = width <= 38 ? 'regular' : 'large';
     return (
       <View style={[{ width, height, alignItems: 'center', justifyContent: 'center' }, style]}>
         <Host matchContents colorScheme={light ? 'light' : 'dark'}>
           <SwiftUIButton
-            systemImage={systemImage as any}
-            label={label}
+            systemImage={nativeLabel ? undefined : (systemImage as any)}
+            label={nativeLabel ? undefined : label}
             onPress={() => { if (disabled) return; tapHaptic(); onPress(); }}
             modifiers={[
               buttonStyle(prominent ? 'glassProminent' : 'glass'),
               buttonBorderShape('circle'),
               labelStyle('iconOnly'),
               controlSize(ctrlSize),
+              accessibilityLabel(label),
               ...(prominent && tintColor ? [tint(tintColor)] : []),
               ...(disabled ? [disabledMod(true)] : []),
             ]}
-          />
+          >
+            {nativeLabel as React.ReactElement | undefined}
+          </SwiftUIButton>
         </Host>
       </View>
     );

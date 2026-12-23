@@ -11,7 +11,7 @@ import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
 import Svg, { Path } from 'react-native-svg';
-import { GlassCircleButton, type ChatMode } from './NativeControls';
+import { GlassCircleButton, TwoLineMenuLabel, SymbolLabel, type ChatMode } from './NativeControls';
 import { GlassSurface } from './src/NativeGlass';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
@@ -1265,7 +1265,7 @@ function ZenApp({ session }: { session: Session }) {
           ) : (
             <>
               <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={[styles.drawerTitle, { color: c.text }]}>Zen</Text></View>
-              <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} onPress={() => setSearching(true)} />
+              <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} nativeIcon={<SymbolLabel systemName="magnifyingglass" size={18} />} onPress={() => setSearching(true)} />
             </>
           )}
         </View>
@@ -1312,11 +1312,11 @@ function ZenApp({ session }: { session: Session }) {
           <SafeAreaView style={styles.safe}>
             <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
               {/* Same glass as the sidebar search button, so all three match. */}
-              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
+              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} nativeIcon={<TwoLineMenuLabel />} onPress={() => setDrawer(!openRef.current)}>
                 <MenuGlyph size={20} />
               </GlassCircleButton>
               <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-              <GlassCircleButton size={44} iconSize={20} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
+              <GlassCircleButton size={44} iconSize={20} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} nativeIcon={<SymbolLabel systemName="square.and.pencil" size={19} />} onPress={newChat}>
                 <ComposeGlyph size={20} />
               </GlassCircleButton>
             </View>
