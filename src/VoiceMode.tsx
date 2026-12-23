@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
 import { AudioModule, RecordingPresets, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
 import { recordingToBase64, speechText, transcribe, voiceFor } from './voice';
+import { GlassCircleButton } from '../NativeControls';
 
 type Phase = 'ask' | 'listening' | 'thinking' | 'speaking' | 'error';
 
@@ -206,9 +207,7 @@ export function VoiceMode({ token, onAsk, onClose }: {
     <View style={[styles.screen, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 20 }]}>
       <View style={styles.topRow}>
         <Text style={styles.brand}>Zen voice</Text>
-        <Pressable onPress={close} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close voice mode" style={styles.closeBtn}>
-          <Text style={styles.closeText}>✕</Text>
-        </Pressable>
+        <GlassCircleButton systemImage="xmark" glyph="✕" label="Close voice mode" size={38} iconSize={15} onPress={close} />
       </View>
 
       <View style={styles.middle}>
@@ -255,8 +254,6 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000000', paddingHorizontal: 22 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   brand: { color: '#8E8E93', fontSize: 15, fontWeight: '600' },
-  closeBtn: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#1C1C1E', alignItems: 'center', justifyContent: 'center' },
-  closeText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
   middle: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 26 },
   phase: { color: '#F4F4F5', fontSize: 24, fontWeight: '600', letterSpacing: -0.2 },
   circleWrap: { width: 210, height: 210, alignItems: 'center', justifyContent: 'center' },

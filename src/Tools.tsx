@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
-import { BlurView } from 'expo-blur';
+import { GlassFill } from './NativeGlass';
 import Svg, { Path } from 'react-native-svg';
 import { brandLogo, type BrandLogo } from './brandLogos';
 import { FullColorLogo, hasFullColorLogo } from './brandFullColor';
@@ -15,6 +15,7 @@ import { PREVIEW_MODE } from './preview';
 import { ApiError, listConnectors, removeConnector, saveConnectorKey, startConnector, type ConnectorInfo } from './api';
 import { useAuth } from './auth';
 import { useTheme } from './theme';
+import { GlassCircleButton } from '../NativeControls';
 
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 const GREEN = '#0DB14B';
@@ -286,9 +287,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
       <View style={[styles.header, { paddingTop: insets.top + 6 }]} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
-        <Pressable onPress={() => { tap(); onClose(); }} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} style={styles.back}>
-          <Glyph ios="chevron.left" android="‹" size={22} color={c.text} />
-        </Pressable>
+        <GlassCircleButton systemImage="chevron.left" glyph="‹" label="Back" size={40} iconSize={18} color={c.text} onPress={onClose} />
         <Text style={[styles.title, { color: c.text }]}>Tools</Text>
         <View style={styles.back} />
       </View>
@@ -369,7 +368,8 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
 
       {/* Search pill, floating above the home bar or just above the keyboard */}
       <View style={[styles.searchWrap, { bottom: keyboardUp ? 12 : insets.bottom + 12 }]}>
-        <BlurView tint="dark" intensity={40} style={styles.searchPill}>
+        <View style={styles.searchPill}>
+          <GlassFill radius={24} light={c.bar === '#FFFFFF'} />
           <Glyph ios="magnifyingglass" android="⌕" size={17} color={c.sub} />
           <TextInput
             value={query}
@@ -386,7 +386,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
               <Glyph ios="xmark.circle.fill" android="✕" size={17} color={c.sub} />
             </Pressable>
           ) : null}
-        </BlurView>
+        </View>
       </View>
       </KeyboardAvoidingView>
 
@@ -530,7 +530,7 @@ const styles = StyleSheet.create({
   empty: { fontSize: 14, marginTop: 18 },
 
   searchWrap: { position: 'absolute', left: 16, right: 16 },
-  searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)', backgroundColor: 'rgba(28,28,30,0.55)' },
+  searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, overflow: 'hidden' },
   searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
 
   sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },

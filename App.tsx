@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, Alert, Animated, AppState, Easing, FlatList, Image, Keyboard, KeyboardAvoidingView, Linking, Modal, PanResponder,
   Platform, Pressable, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, View, useWindowDimensions,
-  type NativeScrollEvent, type NativeSyntheticEvent, type StyleProp, type ViewStyle,
+  type NativeScrollEvent, type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -10,9 +10,9 @@ import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
-import { BlurView } from 'expo-blur';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import Svg, { Path } from 'react-native-svg';
 import { GlassCircleButton, type ChatMode } from './NativeControls';
+import { GlassSurface } from './src/NativeGlass';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
@@ -63,7 +63,7 @@ function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; gly
 }
 
 // ---- Line icons (menu, new chat, plus, mic, wave) ----
-const stroke = (color: string) => ({ stroke: color, strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
+const stroke = (color: string) => ({ stroke: color, strokeWidth: 1.85, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const });
 // Two lines, the top one longer, like the ChatGPT menu icon.
 function MenuGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: string }) {
   return (
@@ -99,27 +99,6 @@ function MicGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: str
     </Svg>
   );
 }
-
-/** Round frosted-glass button: blurred dark disk, hairline edge, white icon. */
-function GlassCircle({ size, label, onPress, children, style }: {
-  size: number; label: string; onPress: () => void; children: React.ReactNode; style?: StyleProp<ViewStyle>;
-}) {
-  const r = size / 2;
-  return (
-    <Pressable
-      onPress={() => { tap(); onPress(); }}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={4}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed ? 0.7 : 1 }, style]}
-    >
-      <BlurView tint="dark" intensity={60} style={[styles.glassDisk, { borderRadius: r }]}>
-        {children}
-      </BlurView>
-    </Pressable>
-  );
-}
-
 
 /** Drop the HTML code fence from the chat text when the live card shows it. */
 function withoutHtmlBlock(text: string, content: string) {
@@ -347,8 +326,14 @@ function ZenApp({ session }: { session: Session }) {
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const show = Keyboard.addListener(showEvent, e => { setKeyboardHeight(e.endCoordinates.height); grow(1); });
-    const hide = Keyboard.addListener(hideEvent, () => { setKeyboardHeight(0); grow(draftHasText.current ? 1 : 0); });
+    const show = Keyboard.addListener(showEvent, e => {
+      setKeyboardHeight(e.endCoordinates.height);
+      Animated.timing(expand, { toValue: 1, duration: e.duration || 250, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    });
+    const hide = Keyboard.addListener(hideEvent, e => {
+      setKeyboardHeight(0);
+      Animated.timing(expand, { toValue: draftHasText.current ? 1 : 0, duration: e.duration || 220, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start();
+    });
     return () => { show.remove(); hide.remove(); };
   }, [grow]);
   // Keep the grown bar fully visible above the keyboard. On a short screen it
@@ -358,18 +343,16 @@ function ZenApp({ session }: { session: Session }) {
     const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
     return room >= 102 ? 102 : 90;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
-  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
-  // The tall bar takes the 30 pt radius and the 46 pt orbs of the design.
-  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [28, 30], extrapolate: 'clamp' });
-  const restFade = expand.interpolate({ inputRange: [0, 0.5], outputRange: [1, 0], extrapolate: 'clamp' });
-  const growFade = expand.interpolate({ inputRange: [0.4, 1], outputRange: [0, 1], extrapolate: 'clamp' });
-  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [54, grownBar], extrapolate: 'clamp' });
+  // Closed pill is a capsule; the tall bar keeps a slightly tighter 28 pt radius.
+  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 28], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 54], extrapolate: 'clamp' });
 
   // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
   const [focused, setFocused] = useState(false);
   const [winterMounted, setWinterMounted] = useState(false);
   const winterFade = useRef(new Animated.Value(0)).current;
-  const [barWidth, setBarWidth] = useState(Math.round(screenW - 24));
+  const [barWidth, setBarWidth] = useState(Math.round(screenW - 32));
   const reduceMotion = useReduceMotion();
   const tall = focused || draft.trim().length > 0;
   const winterSpin = useAuroraSpin(tall || winterMounted, reduceMotion);
@@ -386,7 +369,7 @@ function ZenApp({ session }: { session: Session }) {
   }, [tall, winterFade]);
   // When the bar is open the "+" leaves the text line, so the text starts at the
   // left edge of the bar (20 pt), in line with the "+" below it.
-  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [44, 0], extrapolate: 'clamp' });
+  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' });
 
   /** The chat list: the phone copy first (works offline), then the account's list from the server. */
   const loadThreads = useCallback(async () => {
@@ -1274,11 +1257,11 @@ function ZenApp({ session }: { session: Session }) {
       <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerActive ? 'auto' : 'none'}>
         <View style={styles.drawerHeader}>
           {searching ? (
-            <View style={styles.searchField}>
+            <GlassSurface radius={22} style={styles.searchField}>
               <Icon name="magnifyingglass" glyph="⌕" size={17} color="#A1A1AA" />
               <TextInput autoFocus value={search} onChangeText={setSearch} placeholder="Search chats" placeholderTextColor="#71717A" style={styles.searchInput} keyboardAppearance="dark" returnKeyType="search" />
               <Pressable onPress={() => { setSearching(false); setSearch(''); }} hitSlop={10} accessibilityLabel="Close search"><Icon name="xmark.circle.fill" glyph="✕" size={18} color="#71717A" /></Pressable>
-            </View>
+            </GlassSurface>
           ) : (
             <>
               <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={[styles.drawerTitle, { color: c.text }]}>Zen</Text></View>
@@ -1329,19 +1312,19 @@ function ZenApp({ session }: { session: Session }) {
           <SafeAreaView style={styles.safe}>
             <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
               {/* Same glass as the sidebar search button, so all three match. */}
-              <GlassCircleButton size={48} iconSize={22} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
-                <MenuGlyph size={25} />
+              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} onPress={() => setDrawer(!openRef.current)}>
+                <MenuGlyph size={20} />
               </GlassCircleButton>
               <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-              <GlassCircleButton size={48} iconSize={22} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
-                <ComposeGlyph size={22} />
+              <GlassCircleButton size={44} iconSize={20} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} onPress={newChat}>
+                <ComposeGlyph size={20} />
               </GlassCircleButton>
             </View>
-            <Animated.View style={{ flex: 1, opacity: fade, transform: [{ translateY: settle }] }}>
+            <Animated.View style={{ flex: 1, transform: [{ translateY: settle }] }}>
               <KeyboardAvoidingView
                 style={{ flex: 1 }}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+                keyboardVerticalOffset={0}
               >
                 {messages.length === 0 ? (
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -1401,15 +1384,15 @@ function ZenApp({ session }: { session: Session }) {
                       }}
                       style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
-                      {/* Real glass: Liquid Glass on iOS 26+, real blur with a light wash below it. */}
-                      <GlassBackdrop radius={30} light={c.bar === '#FFFFFF'} />
+                      {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
+                      <GlassBackdrop radius={28} light={c.bar === '#FFFFFF'} interactive />
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
                         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
                           <WinterSurface
                             width={barWidth}
                             height={grownBar}
-                            radius={30}
+                            radius={28}
                             spin={winterSpin}
                             reduce={reduceMotion}
                             base="transparent"
@@ -1417,9 +1400,9 @@ function ZenApp({ session }: { session: Session }) {
                         </Animated.View>
                       ) : null}
                       <View style={styles.barRow}>
-                        <Animated.View style={{ width: plusWidth, opacity: restFade, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                          <RoundButton size={40} label="Open plus menu" onPress={cycleMode}>
-                            <PlusGlyph size={20} />
+                        <Animated.View style={{ width: plusWidth, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
+                          <RoundButton size={36} label="Open plus menu" onPress={cycleMode} light={c.bar === '#FFFFFF'}>
+                            <PlusGlyph size={18} />
                           </RoundButton>
                         </Animated.View>
                         <TextInput
@@ -1444,11 +1427,11 @@ function ZenApp({ session }: { session: Session }) {
                           accessibilityLabel="Message Zen"
                           testID="message-input"
                         />
-                        <Animated.View style={{ opacity: restFade, flexDirection: 'row', alignItems: 'center', gap: 8 }} pointerEvents="box-none">
-                          <SendButton size={40} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
+                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end' }} pointerEvents="box-none">
+                          <SendButton size={36} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
-                      <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight, opacity: growFade }]} pointerEvents="box-none">
+                      <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight }]} pointerEvents="box-none">
                         <BareButton size={44} label="Open plus menu" onPress={cycleMode}>
                           <PlusGlyph size={22} />
                         </BareButton>
@@ -1456,7 +1439,7 @@ function ZenApp({ session }: { session: Session }) {
                         <BareButton size={44} label="Voice input" onPress={openVoice}>
                           <MicGlyph size={21} />
                         </BareButton>
-                        <SendButton size={44} tall hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); }} onStop={stopStream} />
+                        <SendButton size={40} tall hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); }} onStop={stopStream} />
                       </Animated.View>
                     </Animated.View>
                   </View>
@@ -1546,20 +1529,19 @@ function ZenApp({ session }: { session: Session }) {
 
 const styles = StyleSheet.create({
   boot: { flex: 1, backgroundColor: '#000000' },
-  root: { flex: 1, backgroundColor: '#0B0B0B' },
-  main: { flex: 1, backgroundColor: '#0B0B0B' },
+  root: { flex: 1, backgroundColor: '#000000' },
+  main: { flex: 1, backgroundColor: '#000000' },
   mainShadow: { flex: 1, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, shadowOffset: { width: -4, height: 0 } },
   safe: { flex: 1 },
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 6, paddingBottom: 6, gap: 12, backgroundColor: 'transparent' },
-  glassDisk: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' },
-  headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
+  headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8, letterSpacing: -0.2 },
 
-  welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 40 },
-  heroLogo: { width: 54, height: 54, marginBottom: 18 },
-  heroTitle: { color: '#F4F4F5', fontSize: 30, fontWeight: '600', textAlign: 'center', letterSpacing: -0.4 },
+  welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 28 },
+  heroLogo: { width: 52, height: 52, marginBottom: 16 },
+  heroTitle: { color: '#F4F4F5', fontSize: 28, fontWeight: '600', textAlign: 'center', letterSpacing: -0.5, lineHeight: 34 },
   heroSub: { color: '#8E8E93', fontSize: 17, marginTop: 8, textAlign: 'center' },
 
   messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
@@ -1592,22 +1574,22 @@ const styles = StyleSheet.create({
   upgradeText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
-  composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 8 },
-  modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: '#1C1C1F', alignItems: 'center', justifyContent: 'center' },
+  composerWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
+  modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: 'rgba(28,28,30,0.72)', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
-  barShadow: { borderRadius: 28, shadowColor: '#000000', shadowOpacity: 0.35, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 8 },
-  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 6, paddingBottom: 6, overflow: 'hidden' },
+  barShadow: { borderRadius: 27, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 5, paddingBottom: 5, overflow: 'hidden' },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
-  barRow: { flexDirection: 'row', alignItems: 'center', height: 46 },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
   barSecond: { overflow: 'hidden', gap: 4 },
-  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 0, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
+  input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 8, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
-  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 },
+  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 10 },
   drawerBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   drawerLogo: { width: 30, height: 30 },
   drawerTitle: { color: '#F4F4F5', fontSize: 22, fontWeight: '700' },
-  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, borderRadius: 22, backgroundColor: '#1C1C1F', paddingHorizontal: 14 },
+  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, borderRadius: 22, paddingHorizontal: 14 },
   searchInput: { flex: 1, color: '#F4F4F5', fontSize: 16 },
   drawerNew: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 12, borderRadius: 14 },
   drawerNewText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
