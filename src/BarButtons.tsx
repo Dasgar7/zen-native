@@ -1,7 +1,7 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { GlassFill, GlassPressable, tapHaptic } from './NativeGlass';
+import { GlassButton, GlassFill, tapHaptic } from './NativeGlass';
 
 /** The brand green: the send button when there is text to send. */
 export const SEND_GREEN = '#0DB14B';
@@ -14,18 +14,22 @@ export function GlassBackdrop({ radius, light, interactive }: { radius: number; 
   return <GlassFill radius={radius} light={light} interactive={interactive} />;
 }
 
-/** A round glass button (the closed bar). Fixed square frame so it stays a circle. */
-export function RoundButton({ size = 40, label, onPress, children, light }: {
-  size?: number; label: string; onPress: () => void; children: React.ReactNode; light?: boolean;
+/** A round glass button (the closed bar). Native SwiftUI Liquid Glass on iOS 26+. */
+export function RoundButton({ size = 40, label, systemImage = 'plus', onPress, children, light }: {
+  size?: number; label: string; systemImage?: string; onPress: () => void; children: React.ReactNode; light?: boolean;
 }) {
-  const radius = size / 2;
   return (
-    <GlassPressable onPress={onPress} label={label} style={{ width: size, height: size }}>
-      <View style={{ width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        <GlassFill radius={radius} light={light} interactive />
-        {children}
-      </View>
-    </GlassPressable>
+    <GlassButton
+      onPress={onPress}
+      label={label}
+      systemImage={systemImage}
+      width={size}
+      height={size}
+      radius={size / 2}
+      light={light}
+    >
+      {children}
+    </GlassButton>
   );
 }
 
@@ -76,44 +80,38 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 
 /**
  * The button at the right edge of the bar.
- * Empty in the closed bar: round glass with the voice bars.
- * With text: solid logo green. In the open tall bar empty: glass circle with a dim arrow.
+ * Empty in the closed bar: native Liquid Glass with the voice waveform.
+ * With text: prominent green Liquid Glass. In the open tall bar empty: glass arrow.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
-  const radius = size / 2;
-  const solid = busy || hasText;
-  const voice = !solid;
-  const background = busy ? 'rgba(255,255,255,0.16)' : hasText ? SEND_GREEN : 'transparent';
+  const activeSend = hasText && !busy;
+  const systemImage = busy ? 'stop.fill' : hasText ? 'arrow.up' : tall ? 'arrow.up' : 'waveform';
   return (
-    <GlassPressable
+    <GlassButton
       onPress={busy ? onStop : onPress}
       label={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
+      systemImage={systemImage}
+      width={size}
+      height={size}
+      radius={size / 2}
       hitSlop={8}
-      style={{ width: size, height: size }}
+      prominent={activeSend}
+      disabled={!!tall && !hasText && !busy}
+      tintColor={activeSend ? SEND_GREEN : undefined}
+      fallbackBg={busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : undefined}
     >
-      <View
-        style={[
-          {
-            width: size, height: size, borderRadius: radius, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
-            backgroundColor: background,
-            shadowColor: '#000000', shadowOpacity: hasText ? 0.28 : 0, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
-          },
-        ]}
-      >
-        {voice ? <GlassFill radius={radius} interactive /> : null}
-        {busy ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : hasText ? (
-          <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
-        ) : tall ? (
-          <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
-        ) : (
-          <VoiceGlyph size={Math.round(size * 0.52)} color="#F4F4F5" />
-        )}
-      </View>
-    </GlassPressable>
+      {busy ? (
+        <ActivityIndicator size="small" color="#FFFFFF" />
+      ) : hasText ? (
+        <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
+      ) : tall ? (
+        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
+      ) : (
+        <VoiceGlyph size={Math.round(size * 0.52)} color="#F4F4F5" />
+      )}
+    </GlassButton>
   );
 }
 

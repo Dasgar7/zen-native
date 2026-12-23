@@ -1,11 +1,11 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Platform, Pressable, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Host, Button, Menu } from '@expo/ui/swift-ui';
 import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { GlassFill, GlassPressable, liquidGlassAvailable } from './src/NativeGlass';
+import { GlassButton, GlassSurface as NativeGlassSurface, liquidGlassAvailable } from './src/NativeGlass';
 
 const isIOS = Platform.OS === 'ios';
 const glass = liquidGlassAvailable();
@@ -70,10 +70,9 @@ export function GlassMenu({ items, plain, fallback }: {
 /** Message bar surface: real Liquid Glass on iOS 26+, native blur elsewhere. */
 export function GlassSurface({ style, glassStyle, children }: { style: StyleProp<ViewStyle>; glassStyle?: StyleProp<ViewStyle>; children: React.ReactNode }) {
   return (
-    <View style={[{ overflow: 'hidden' }, style, glassStyle]}>
-      <GlassFill radius={28} />
+    <NativeGlassSurface radius={28} style={[style, glassStyle]}>
       {children}
-    </View>
+    </NativeGlassSurface>
   );
 }
 
@@ -101,61 +100,62 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
 }
 
 /**
- * Round native glass button. Liquid Glass on iOS 26+, chrome-material blur
- * elsewhere. Spring scale on press; the glass itself stays fully opaque.
+ * Round native glass button. Real interactive Apple Liquid Glass on iOS 26+,
+ * chrome-material blur elsewhere.
  */
 export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 44, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
   /** A custom icon. When given, it replaces the system image. */
   children?: React.ReactNode;
-  /** Use the blur fallback while a parent is sliding, so the circle stays round. */
+  /** Use the blur fallback while a parent is sliding, if needed. */
   reduceTransparency?: boolean;
 }) {
-  const r = size / 2;
   const icon = children ?? (isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
     : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>);
   return (
-    <GlassPressable onPress={onPress} label={label} style={{ width: size, height: size }}>
-      <View style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}>
-        <GlassFill radius={r} interactive forceFallback={reduceTransparency} />
-        {icon}
-      </View>
-    </GlassPressable>
+    <GlassButton
+      onPress={onPress}
+      label={label}
+      systemImage={systemImage}
+      width={size}
+      height={size}
+      radius={size / 2}
+    >
+      {icon}
+    </GlassButton>
   );
 }
 
-/** Round send button. Solid logo green when there is text to send. Turns into a Stop button while Zen is replying. */
+/** Round send button. Prominent green Liquid Glass when active; untinted Liquid Glass when disabled/busy. */
 export function SendButton({ onPress, onStop, isDisabled, busy, size = 44 }: {
   onPress: () => void; onStop?: () => void; isDisabled?: boolean; busy?: boolean; size?: number;
 }) {
   const off = !busy && isDisabled;
-  const r = size / 2;
-  const tintBg = busy ? 'rgba(255,255,255,0.16)' : isDisabled ? 'transparent' : '#0DB14B';
+  const activeSend = !busy && !isDisabled;
   const color = isDisabled && !busy ? 'rgba(255,255,255,0.45)' : '#FFFFFF';
   return (
-    <GlassPressable
+    <GlassButton
       onPress={() => { if (busy) onStop?.(); else onPress(); }}
       disabled={off}
       label={busy ? 'Stop' : 'Send message'}
+      systemImage={busy ? 'stop.fill' : 'arrow.up'}
+      width={size}
+      height={size}
+      radius={size / 2}
       hitSlop={8}
-      style={{ width: size, height: size }}
+      prominent={activeSend}
+      tintColor={activeSend ? '#0DB14B' : undefined}
+      fallbackBg={busy ? 'rgba(255,255,255,0.16)' : activeSend ? '#0DB14B' : undefined}
     >
-      <View style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: tintBg }}>
-        {isDisabled && !busy ? <GlassFill radius={r} /> : null}
-        <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24" fill="none">
-          {busy
-            ? <Rect x="7" y="7" width="10" height="10" rx="2" fill={color} />
-            : <Path d="M12 19V5M6 11l6-6 6 6" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />}
-        </Svg>
-      </View>
-    </GlassPressable>
+      <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24" fill="none">
+        {busy
+          ? <Rect x="7" y="7" width="10" height="10" rx="2" fill={color} />
+          : <Path d="M12 19V5M6 11l6-6 6 6" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />}
+      </Svg>
+    </GlassButton>
   );
 }
-
-const styles = StyleSheet.create({
-  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-});
 
 /** "+" button that opens a native menu (mode picker now, uploads later). */
 export function PlusMenu({ mode, onChange, size = 40 }: { mode: ChatMode; onChange: (m: ChatMode) => void; size?: number }) {

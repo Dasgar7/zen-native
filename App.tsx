@@ -1324,7 +1324,7 @@ function ZenApp({ session }: { session: Session }) {
               <KeyboardAvoidingView
                 style={{ flex: 1 }}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={0}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
               >
                 {messages.length === 0 ? (
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -1385,10 +1385,10 @@ function ZenApp({ session }: { session: Session }) {
                       style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
                       {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
-                      <GlassBackdrop radius={28} light={c.bar === '#FFFFFF'} interactive />
+                      <GlassBackdrop radius={27} light={c.bar === '#FFFFFF'} interactive />
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
-                        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade }]}>
+                        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade, borderRadius: 28, overflow: 'hidden' }]}>
                           <WinterSurface
                             width={barWidth}
                             height={grownBar}
@@ -1578,7 +1578,7 @@ const styles = StyleSheet.create({
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: 'rgba(28,28,30,0.72)', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 27, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
-  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 5, paddingBottom: 5, overflow: 'hidden' },
+  bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 5, paddingBottom: 5 },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
   barSecond: { overflow: 'hidden', gap: 4 },

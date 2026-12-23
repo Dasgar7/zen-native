@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import { SymbolView } from 'expo-symbols';
-import { GlassFill } from './NativeGlass';
+import { GlassSurface } from './NativeGlass';
 import Svg, { Path } from 'react-native-svg';
 import { brandLogo, type BrandLogo } from './brandLogos';
 import { FullColorLogo, hasFullColorLogo } from './brandFullColor';
@@ -368,8 +368,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
 
       {/* Search pill, floating above the home bar or just above the keyboard */}
       <View style={[styles.searchWrap, { bottom: keyboardUp ? 12 : insets.bottom + 12 }]}>
-        <View style={styles.searchPill}>
-          <GlassFill radius={24} light={c.bar === '#FFFFFF'} />
+        <GlassSurface radius={24} light={c.bar === '#FFFFFF'} interactive style={styles.searchPill}>
           <Glyph ios="magnifyingglass" android="⌕" size={17} color={c.sub} />
           <TextInput
             value={query}
@@ -386,7 +385,7 @@ export function ToolsScreen({ onClose }: { onClose: () => void }) {
               <Glyph ios="xmark.circle.fill" android="✕" size={17} color={c.sub} />
             </Pressable>
           ) : null}
-        </View>
+        </GlassSurface>
       </View>
       </KeyboardAvoidingView>
 
@@ -530,7 +529,7 @@ const styles = StyleSheet.create({
   empty: { fontSize: 14, marginTop: 18 },
 
   searchWrap: { position: 'absolute', left: 16, right: 16 },
-  searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, overflow: 'hidden' },
+  searchPill: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16 },
   searchInput: { flex: 1, fontSize: 16, paddingVertical: 0 },
 
   sheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.55)' },

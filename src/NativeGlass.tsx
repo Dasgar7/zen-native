@@ -1,25 +1,32 @@
 /**
  * Native iOS glass for Zen.
  *
- * iOS 26+: Apple Liquid Glass via expo-glass-effect (`GlassView`).
- * Older iOS / Android / Reduce Transparency: expo-blur `BlurView` with a
- * dark chrome material, a light wash, a hairline rim, and a soft top highlight.
- *
- * GlassView must stay at opacity 1 (Apple drops the effect below that), so
- * press feedback is a spring scale, never a fade.
+ * iOS 26+:
+ *   - Buttons (`GlassButton` with `systemImage`): Real native SwiftUI `Button` via
+ *     `@expo/ui/swift-ui` with `.buttonStyle(.glass)` / `.buttonStyle(.glassProminent)`
+ *     and `.buttonBorderShape(.circle)` — Apple's genuine iOS 26 Liquid Glass button
+ *     with native gel-stretch, soft swipe deformation, specular rim, and optical refraction.
+ *   - Surfaces (`GlassFill`, `GlassSurface`, and custom-child `GlassButton`): Real
+ *     `expo-glass-effect` `GlassView` (`UIGlassEffect`) with `borderRadius` directly on
+ *     `GlassView`, untinted by default, unclipped, and `isInteractive`.
+ * Older iOS / Android / Reduce Transparency: expo-blur `BlurView` fallback.
  */
 import React, { useRef, useSyncExternalStore } from 'react';
 import {
   AccessibilityInfo, Animated, Platform, Pressable, StyleSheet, View,
-  type StyleProp, type ViewStyle,
+  type ColorValue, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { Host, Button as SwiftUIButton } from '@expo/ui/swift-ui';
+import {
+  buttonBorderShape, buttonStyle, controlSize, disabled as disabledMod, labelStyle, tint,
+} from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 
 const isIOS = Platform.OS === 'ios';
 
-/** Hairline specular rim used on every glass surface. */
+/** Hairline specular rim used ONLY on the non-iOS-26 blur/reduce-transparency fallback. */
 export const GLASS_RIM = 'rgba(255,255,255,0.14)';
 export const GLASS_RIM_LIGHT = 'rgba(0,0,0,0.08)';
 
@@ -75,16 +82,18 @@ export function useLiquidGlass(forceFallback = false) {
 }
 
 /**
- * Absolute-fill glass plate. Parent must clip with overflow hidden and the
- * same border radius.
+ * Absolute-fill glass plate (for animated containers like the expanding message bar).
+ * On iOS 26+, renders `GlassView` directly with `borderRadius` so UIKit computes the
+ * real Liquid Glass specular rim and refraction without clipping or blocking touches.
  */
 export function GlassFill({
-  radius, light, interactive, forceFallback, style,
+  radius, light, interactive, tintColor, forceFallback, style,
 }: {
   radius: number;
   light?: boolean;
   interactive?: boolean;
-  /** Use the blur fallback even on iOS 26 (for example while a parent is sliding). */
+  tintColor?: ColorValue;
+  /** Use the blur fallback even on iOS 26. */
   forceFallback?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -103,17 +112,13 @@ export function GlassFill({
 
   if (glass) {
     return (
-      <View pointerEvents="none" style={[plate, style]}>
-        <GlassView
-          glassEffectStyle="regular"
-          colorScheme={light ? 'light' : 'dark'}
-          isInteractive={interactive}
-          tintColor={light ? 'rgba(255,255,255,0.22)' : 'rgba(16,16,18,0.32)'}
-          style={StyleSheet.absoluteFill}
-        />
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.rim, { borderRadius: radius, borderColor: rim }]} />
-        <View pointerEvents="none" style={[styles.highlight, light && styles.highlightLight]} />
-      </View>
+      <GlassView
+        glassEffectStyle="regular"
+        colorScheme={light ? 'light' : 'dark'}
+        isInteractive={interactive}
+        tintColor={tintColor}
+        style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: 'transparent' }, style]}
+      />
     );
   }
 
@@ -142,26 +147,138 @@ export function GlassFill({
   );
 }
 
-/** Glass pill / rounded rectangle that wraps children (composer, search). */
+/**
+ * Glass pill / rounded rectangle that wraps children (search fields, tool bars).
+ * On iOS 26+, renders `GlassView` directly as the container so children mount inside
+ * `glassEffectView.contentView` with unclipped native Liquid Glass.
+ */
 export function GlassSurface({
-  radius, light, interactive, forceFallback, style, children,
+  radius, light, interactive, tintColor, forceFallback, style, children,
 }: {
   radius: number;
   light?: boolean;
   interactive?: boolean;
+  tintColor?: ColorValue;
   forceFallback?: boolean;
   style?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
 }) {
+  const glass = useLiquidGlass(forceFallback);
+  if (glass) {
+    return (
+      <GlassView
+        glassEffectStyle="regular"
+        colorScheme={light ? 'light' : 'dark'}
+        isInteractive={interactive}
+        tintColor={tintColor}
+        style={[{ borderRadius: radius, backgroundColor: 'transparent' }, style]}
+      >
+        {children}
+      </GlassView>
+    );
+  }
   return (
     <View style={[{ borderRadius: radius, overflow: 'hidden' }, style]}>
-      <GlassFill radius={radius} light={light} interactive={interactive} forceFallback={forceFallback} />
+      <GlassFill radius={radius} light={light} interactive={interactive} tintColor={tintColor} forceFallback={forceFallback} />
       {children}
     </View>
   );
 }
 
-/** Pressable with a native-feeling spring scale and a light haptic. */
+/**
+ * Interactive native Liquid Glass circle button.
+ * On iOS 26+ when `systemImage` is provided: renders a real SwiftUI `Button` with
+ * `.buttonStyle(.glass)` / `.buttonStyle(.glassProminent)` and `.buttonBorderShape(.circle)`,
+ * giving Apple's genuine iOS 26 gel-stretch, soft-swipe interaction, and specular refraction.
+ */
+export function GlassButton({
+  onPress, label, systemImage, width, height, radius, light, disabled, hitSlop = 6, prominent, tintColor, fallbackBg, forceFallback, style, children,
+}: {
+  onPress: () => void;
+  label: string;
+  systemImage?: string;
+  width: number;
+  height: number;
+  radius: number;
+  light?: boolean;
+  disabled?: boolean;
+  hitSlop?: number;
+  prominent?: boolean;
+  tintColor?: string;
+  fallbackBg?: ColorValue;
+  forceFallback?: boolean;
+  style?: StyleProp<ViewStyle>;
+  children?: React.ReactNode;
+}) {
+  const glass = useLiquidGlass(forceFallback);
+  if (glass && systemImage) {
+    const ctrlSize = width <= 38 ? 'regular' : 'large';
+    return (
+      <View style={[{ width, height, alignItems: 'center', justifyContent: 'center' }, style]}>
+        <Host matchContents colorScheme={light ? 'light' : 'dark'}>
+          <SwiftUIButton
+            systemImage={systemImage as any}
+            label={label}
+            onPress={() => { if (disabled) return; tapHaptic(); onPress(); }}
+            modifiers={[
+              buttonStyle(prominent ? 'glassProminent' : 'glass'),
+              buttonBorderShape('circle'),
+              labelStyle('iconOnly'),
+              controlSize(ctrlSize),
+              ...(prominent && tintColor ? [tint(tintColor)] : []),
+              ...(disabled ? [disabledMod(true)] : []),
+            ]}
+          />
+        </Host>
+      </View>
+    );
+  }
+
+  if (glass) {
+    return (
+      <GlassView
+        glassEffectStyle="regular"
+        colorScheme={light ? 'light' : 'dark'}
+        isInteractive={!disabled}
+        tintColor={tintColor}
+        style={[{ width, height, borderRadius: radius, backgroundColor: 'transparent' }, style]}
+      >
+        <Pressable
+          onPress={() => { if (disabled) return; tapHaptic(); onPress(); }}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          accessibilityState={{ disabled: !!disabled }}
+          hitSlop={hitSlop}
+          style={styles.fillCenter}
+        >
+          {children}
+        </Pressable>
+      </GlassView>
+    );
+  }
+
+  return (
+    <GlassPressable onPress={onPress} label={label} disabled={disabled} hitSlop={hitSlop} style={[{ width, height }, style]}>
+      <View
+        style={{
+          width,
+          height,
+          borderRadius: radius,
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+          backgroundColor: fallbackBg ?? 'transparent',
+        }}
+      >
+        {!fallbackBg ? <GlassFill radius={radius} light={light} forceFallback={forceFallback} /> : null}
+        {children}
+      </View>
+    </GlassPressable>
+  );
+}
+
+/** Pressable with a native-feeling spring scale and a light haptic (used for non-iOS-26 fallbacks). */
 export function GlassPressable({
   onPress, label, disabled, hitSlop = 6, style, children,
 }: {
@@ -201,6 +318,7 @@ export function GlassPressable({
 }
 
 const styles = StyleSheet.create({
+  fillCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   rim: { borderWidth: StyleSheet.hairlineWidth },
   highlight: {
     position: 'absolute',
