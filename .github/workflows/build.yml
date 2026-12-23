@@ -93,7 +93,8 @@ jobs:
       - name: Build unsigned app
         run: |
           set -o pipefail
-          xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -30
+          xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > xcodebuild.log 2>&1 || { echo "::group::xcodebuild errors"; grep -n -E "error:|BUILD FAILED|The following build commands failed" -A 3 xcodebuild.log | head -150; echo "::endgroup::"; echo "---- last 80 lines ----"; tail -80 xcodebuild.log; exit 65; }
+          tail -30 xcodebuild.log
       - name: Package IPA
         run: |
           mkdir -p ipa/Payload
