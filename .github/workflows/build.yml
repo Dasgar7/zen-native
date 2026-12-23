@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      ios_only:
+        description: Build only the iOS unsigned IPA (skip the Android APK)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -11,6 +16,7 @@ permissions:
 jobs:
   android:
     name: Android APK
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.ios_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -31,22 +37,63 @@ jobs:
 
   ios:
     name: iOS unsigned IPA
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
+    env:
+      RCT_USE_PREBUILT_RNCORE: "1"
+      RCT_USE_RN_DEP: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Select newest Xcode 26
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          if [ -z "$XC" ]; then
+            echo "::error::No Xcode 26.x found on this runner; Liquid Glass needs the Xcode 26 SDK"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          sudo xcode-select -s "$XC"
+          echo "Selected $XC"
           xcodebuild -version
+          xcrun swift --version
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm install --no-audit --no-fund
+      - name: Record cache keys
+        id: keys
+        run: |
+          XV=$(xcodebuild -version | head -1 | tr ' .' '--')
+          echo "xcode=$XV" >> "$GITHUB_OUTPUT"
+          echo "Xcode key part: $XV"
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cocoapods
+          key: cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            cocoapods-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
+            cocoapods-${{ runner.os }}-${{ runner.arch }}-
       - run: npx expo prebuild --platform ios --no-install
+      - name: Cache installed Pods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: pods-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pods-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
+      - name: Cache Xcode DerivedData
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ hashFiles('package-lock.json') }}-
+            deriveddata-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
       - run: npx pod-install
       - name: Build unsigned app
-        run: xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -30
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/Zen.xcworkspace -scheme Zen -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -30
       - name: Package IPA
         run: |
           mkdir -p ipa/Payload
@@ -96,6 +143,7 @@ jobs:
   publish:
     name: Publish to builds branch
     needs: [android, ios]
+    if: ${{ always() && needs.ios.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -109,7 +157,7 @@ jobs:
           git config user.name "zen-builds"; git config user.email "builds@users.noreply.github.com"
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git fetch -q --depth 1 origin builds; then git checkout -q -b builds FETCH_HEAD; else git checkout -q --orphan builds; fi
-          cp ../out/Zen-IPA/Zen.ipa "Zen-$SHA.ipa"
-          cp ../out/Zen-APK/Zen.apk "Zen-$SHA.apk"
+          if [ -f ../out/Zen-IPA/Zen.ipa ]; then cp ../out/Zen-IPA/Zen.ipa "Zen-$SHA.ipa"; fi
+          if [ -f ../out/Zen-APK/Zen.apk ]; then cp ../out/Zen-APK/Zen.apk "Zen-$SHA.apk"; else echo "No APK in this run (Android skipped or failed); publishing the IPA only"; fi
           git add . && git commit -qm "Builds for $SHA" && git push -q origin builds
           gh release upload zen-test-build "../out/Zen-IPA/Zen.ipa#Zen-unsigned-1.0.0.ipa" --clobber --repo "${GITHUB_REPOSITORY}"
