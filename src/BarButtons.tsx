@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { GlassButton, GlassFill, tapHaptic } from './NativeGlass';
+import { GlassFill, tapHaptic } from './NativeGlass';
 
 /** The brand green: the send button when there is text to send. */
 export const SEND_GREEN = '#0DB14B';
@@ -14,22 +14,20 @@ export function GlassBackdrop({ radius, light, interactive }: { radius: number; 
   return <GlassFill radius={radius} light={light} interactive={interactive} />;
 }
 
-/** A round glass button (the closed bar). Native SwiftUI Liquid Glass on iOS 26+. */
-export function RoundButton({ size = 40, label, systemImage = 'plus', onPress, children, light }: {
+/** The + button in the closed bar: a plain white plus with no nested glass circle (Claude composer style). */
+export function RoundButton({ size = 40, label, onPress, children }: {
   size?: number; label: string; systemImage?: string; onPress: () => void; children: React.ReactNode; light?: boolean;
 }) {
   return (
-    <GlassButton
-      onPress={onPress}
-      label={label}
-      systemImage={systemImage}
-      width={size}
-      height={size}
-      radius={size / 2}
-      light={light}
+    <Pressable
+      onPress={() => { tapHaptic(); onPress(); }}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={8}
+      style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 }]}
     >
       {children}
-    </GlassButton>
+    </Pressable>
   );
 }
 
@@ -87,20 +85,21 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
   const activeSend = hasText && !busy;
-  const systemImage = busy ? 'stop.fill' : hasText ? 'arrow.up' : tall ? 'arrow.up' : 'waveform';
+  const off = !!tall && !hasText && !busy;
+  // Claude style: solid white circle with a dark waveform for voice, solid green with a white arrow to send.
+  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : tall ? 'transparent' : '#FFFFFF';
   return (
-    <GlassButton
-      onPress={busy ? onStop : onPress}
-      label={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
-      systemImage={systemImage}
-      width={size}
-      height={size}
-      radius={size / 2}
+    <Pressable
+      onPress={() => { if (off) return; tapHaptic(); if (busy) onStop(); else onPress(); }}
+      disabled={off}
+      accessibilityRole="button"
+      accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
+      accessibilityState={{ disabled: off }}
       hitSlop={8}
-      prominent={activeSend}
-      disabled={!!tall && !hasText && !busy}
-      tintColor={activeSend ? SEND_GREEN : undefined}
-      fallbackBg={busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : undefined}
+      style={({ pressed }) => [{
+        width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: bg, transform: [{ scale: pressed ? 0.92 : 1 }],
+      }]}
     >
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
@@ -109,9 +108,9 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       ) : tall ? (
         <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
       ) : (
-        <VoiceGlyph size={Math.round(size * 0.52)} color="#F4F4F5" />
+        <VoiceGlyph size={Math.round(size * 0.52)} color="#111114" />
       )}
-    </GlassButton>
+    </Pressable>
   );
 }
 

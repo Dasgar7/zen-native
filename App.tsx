@@ -10,9 +10,10 @@ import * as Clipboard from 'expo-clipboard';
 import * as Speech from 'expo-speech';
 import { SymbolView } from 'expo-symbols';
 import * as SplashScreen from 'expo-splash-screen';
-import Svg, { Path } from 'react-native-svg';
-import { GlassCircleButton, TwoLineMenuLabel, SymbolLabel, type ChatMode } from './NativeControls';
+import Svg, { Path, Circle } from 'react-native-svg';
+import { GlassCircleButton, TwoLineMenuLabel, SymbolLabel, GhostLabel, type ChatMode } from './NativeControls';
 import { GlassSurface } from './src/NativeGlass';
+import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
@@ -60,6 +61,17 @@ const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 function Icon({ name, glyph, size = 20, color = '#F4F4F5' }: { name: string; glyph: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={name as any} size={size} tintColor={color} />;
   return <Text style={{ color, fontSize: size - 2, width: size + 2, textAlign: 'center' }}>{glyph}</Text>;
+}
+
+function GhostGlyph({ size = 22, color = '#FFFFFF', filled = false }: { size?: number; color?: string; filled?: boolean }) {
+  const body = 'M12 3.2c-4.1 0-6.9 3-6.9 7v8.9c0 .8.9 1.2 1.5.7l1.5-1.3c.4-.3.9-.3 1.3 0l1.3 1.1c.4.4 1 .4 1.4 0l1.2-1.1c.4-.3.9-.3 1.3 0l1.5 1.3c.6.5 1.5.1 1.5-.7v-8.9c0-4-2.8-7-6.9-7Z';
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      {filled ? <Path d={body} fill={color} /> : <Path d={body} stroke={color} strokeWidth={1.9} strokeLinejoin="round" fill="none" />}
+      <Circle cx={9.4} cy={10.4} r={1.25} fill={filled ? '#000000' : color} />
+      <Circle cx={14.6} cy={10.4} r={1.25} fill={filled ? '#000000' : color} />
+    </Svg>
+  );
 }
 
 // ---- Line icons (menu, new chat, plus, mic, wave) ----
@@ -193,6 +205,8 @@ function ZenApp({ session }: { session: Session }) {
 
   // ---- Settings and Tools pages slide in from the right ----
   const [page, setPage] = useState<'chat' | 'settings' | 'tools'>('chat');
+  const [tab, setTab] = useState<ZenTab>('chat');
+  const [generated, setGenerated] = useState<ZenImage[]>([]);
   const [pageVisible, setPageVisible] = useState(false);
   const pageX = useRef(new Animated.Value(screenW)).current;
   const [phoneFlow, setPhoneFlow] = useState(false);
@@ -261,6 +275,8 @@ function ZenApp({ session }: { session: Session }) {
 
   const [threads, setThreads] = useState<Chat[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  const [privateChat, setPrivateChat] = useState(false);
+  const privateChatRef = useRef(false);
   const currentIdRef = useRef<string | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
   const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
@@ -422,6 +438,8 @@ function ZenApp({ session }: { session: Session }) {
 
   /** The chat for a new turn: reuses the open chat, or makes a local chat and creates it on the server when it can be reached. */
   const ensureChatForSend = useCallback(async (text: string, userStored: StoredMessage): Promise<string | null> => {
+    // Private Chat: never create a chat or queue messages, on the phone or on the server.
+    if (privateChatRef.current) return null;
     const uid = session.user.id;
     const token = session.token;
     let chatId = currentId;
@@ -464,7 +482,6 @@ function ZenApp({ session }: { session: Session }) {
   // The open state lands at the start, so the dim layer and the menu button
   // answer at once and the panel follows the finger without a hop.
   const [drawerActive, setDrawerActive] = useState(false);
-  const [drawerSliding, setDrawerSliding] = useState(false);
   // Guards so a double tap cannot start a second run.
   const drawerAnimating = useRef(false);
   const drawerTarget = useRef(false);
@@ -476,17 +493,19 @@ function ZenApp({ session }: { session: Session }) {
     drawerAnimating.current = true;
     drawerTarget.current = open;
     setDrawerActive(open);
-    setDrawerSliding(true);
     if (!open) { setSearching(false); setSearch(''); Keyboard.dismiss(); }
-    Animated.timing(drawerX, {
+    // Smooth native-driven iOS spring on translateX (backdrop opacity follows the same value).
+    Animated.spring(drawerX, {
       toValue: open ? drawerW : 0,
-      // A steady 250 ms both ways: no jump at the start, no snap at the end.
-      duration: 250,
-      easing: Easing.inOut(Easing.quad),
+      damping: 26,
+      stiffness: 280,
+      mass: 0.9,
+      overshootClamping: true,
+      restDisplacementThreshold: 0.3,
+      restSpeedThreshold: 0.3,
       useNativeDriver: true,
     }).start(({ finished }) => {
       drawerAnimating.current = false;
-      setDrawerSliding(false);
       if (!finished) return;
       // The chat list loads after the run, so no network re-render lands mid-slide.
       if (open) loadThreads();
@@ -507,7 +526,6 @@ function ZenApp({ session }: { session: Session }) {
         // The finger takes over from the same point on screen.
         drawerAnimating.current = false;
         drawerTarget.current = openRef.current;
-        setDrawerSliding(true);
         drawerX.stopAnimation();
         // The responder only starts after 12 px, so the baseline is the value
         // the panel had when the gesture began, not where the finger is now.
@@ -526,6 +544,7 @@ function ZenApp({ session }: { session: Session }) {
 
   const openThread = useCallback(async (id: string) => {
     stopStream(); stopSpeaking();
+    privateChatRef.current = false; setPrivateChat(false);
     setDrawer(false);
     if (id === currentId) return;
     const uid = session.user.id;
@@ -566,9 +585,19 @@ function ZenApp({ session }: { session: Session }) {
 
   const newChat = useCallback(() => {
     tap(); stopStream(); stopSpeaking();
+    privateChatRef.current = false; setPrivateChat(false);
     setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
     if (openRef.current) setDrawer(false);
     setTimeout(() => inputRef.current?.focus(), 300);
+  }, [setDrawer, stopStream, stopSpeaking]);
+
+  /** Top-right ghost: turns Private Chat on (fresh, unsaved chat) or off (back to a normal new chat). */
+  const togglePrivateChat = useCallback(() => {
+    tap(); stopStream(); stopSpeaking();
+    const next = !privateChatRef.current;
+    privateChatRef.current = next; setPrivateChat(next);
+    setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
+    if (openRef.current) setDrawer(false);
   }, [setDrawer, stopStream, stopSpeaking]);
 
   const renameThread = useCallback((t: Chat) => {
@@ -1254,22 +1283,21 @@ function ZenApp({ session }: { session: Session }) {
   return (
     <View style={[styles.root, { backgroundColor: c.bg }]} {...pan.panHandlers}>
       {/* Sidebar */}
-      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 10, paddingBottom: insets.bottom + 6, backgroundColor: c.panel }]} pointerEvents={drawerActive ? 'auto' : 'none'}>
+      <Animated.View style={[styles.drawer, { width: drawerW, paddingTop: insets.top + 8, paddingBottom: Math.max(insets.bottom, 10), backgroundColor: c.panel }]} pointerEvents={drawerActive ? 'auto' : 'none'}>
+        {/* Claude-style sidebar top row: Liquid Glass search pill + circular glass compose button. */}
         <View style={styles.drawerHeader}>
-          {searching ? (
-            <GlassSurface radius={22} style={styles.searchField}>
-              <Icon name="magnifyingglass" glyph="⌕" size={17} color="#A1A1AA" />
-              <TextInput autoFocus value={search} onChangeText={setSearch} placeholder="Search chats" placeholderTextColor="#71717A" style={styles.searchInput} keyboardAppearance="dark" returnKeyType="search" />
-              <Pressable onPress={() => { setSearching(false); setSearch(''); }} hitSlop={10} accessibilityLabel="Close search"><Icon name="xmark.circle.fill" glyph="✕" size={18} color="#71717A" /></Pressable>
-            </GlassSurface>
-          ) : (
-            <>
-              <View style={styles.drawerBrand}><Image source={require('./assets/logo.png')} style={styles.drawerLogo} resizeMode="contain" /><Text style={[styles.drawerTitle, { color: c.text }]}>Zen</Text></View>
-              <GlassCircleButton systemImage="magnifyingglass" glyph="⌕" label="Search chats" size={44} nativeIcon={<SymbolLabel systemName="magnifyingglass" size={18} />} onPress={() => setSearching(true)} />
-            </>
-          )}
+          <GlassSurface radius={22} interactive style={styles.searchField}>
+            <Icon name="magnifyingglass" glyph="⌕" size={17} color="#A1A1AA" />
+            <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor="#8E8E93" style={styles.searchInput} keyboardAppearance="dark" returnKeyType="search" accessibilityLabel="Search chats" />
+            {search ? (
+              <Pressable onPress={() => { setSearch(''); Keyboard.dismiss(); }} hitSlop={10} accessibilityLabel="Clear search"><Icon name="xmark.circle.fill" glyph="✕" size={18} color="#71717A" /></Pressable>
+            ) : null}
+          </GlassSurface>
+          <GlassCircleButton size={44} iconSize={20} systemImage="square.and.pencil" glyph="✎" label="New chat" nativeIcon={<SymbolLabel systemName="square.and.pencil" size={19} />} onPress={newChat}>
+            <ComposeGlyph size={20} />
+          </GlassCircleButton>
         </View>
-        <Pressable onPress={newChat} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]}>
+        <Pressable onPress={newChat} style={({ pressed }) => [styles.drawerNew, pressed && styles.chatRowPressed]} accessibilityLabel="New chat">
           <Icon name="square.and.pencil" glyph="✎" size={19} color={c.text} />
           <Text style={[styles.drawerNewText, { color: c.text }]}>New chat</Text>
         </Pressable>
@@ -1277,7 +1305,7 @@ function ZenApp({ session }: { session: Session }) {
           <Icon name="square.grid.2x2" glyph="▦" size={18} color={c.text} />
           <Text style={[styles.drawerNewText, { color: c.text }]}>Tools</Text>
         </Pressable>
-        <Text style={[styles.drawerSection, { color: c.sub }]}>Chats</Text>
+        <Text style={[styles.drawerSection, { color: c.sub }]}>Recents</Text>
         <FlatList
           data={filtered}
           keyExtractor={t => t.id}
@@ -1312,12 +1340,20 @@ function ZenApp({ session }: { session: Session }) {
           <SafeAreaView style={styles.safe}>
             <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
               {/* Same glass as the sidebar search button, so all three match. */}
-              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" reduceTransparency={drawerSliding} nativeIcon={<TwoLineMenuLabel />} onPress={() => setDrawer(!openRef.current)}>
+              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" nativeIcon={<TwoLineMenuLabel />} onPress={() => setDrawer(!openRef.current)}>
                 <MenuGlyph size={20} />
               </GlassCircleButton>
-              <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-              <GlassCircleButton size={44} iconSize={20} systemImage="square.and.pencil" glyph="✎" label="New chat" reduceTransparency={drawerSliding} nativeIcon={<SymbolLabel systemName="square.and.pencil" size={19} />} onPress={newChat}>
-                <ComposeGlyph size={20} />
+              {privateChat ? (
+                <View style={styles.headerCenter}>
+                  <Text style={[styles.headerTitle, styles.headerTitleTight, { color: c.text }]} numberOfLines={1}>Private chat</Text>
+                  <Text style={[styles.headerPrivateSub, { color: c.sub }]} numberOfLines={1}>Not saved to history</Text>
+                </View>
+              ) : (
+                <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+              )}
+              {/* Only one button on the right: the Claude-style ghost for Private Chat. */}
+              <GlassCircleButton size={44} iconSize={20} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
+                <GhostGlyph size={21} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
               </GlassCircleButton>
             </View>
             <Animated.View style={{ flex: 1, transform: [{ translateY: settle }] }}>
@@ -1326,12 +1362,37 @@ function ZenApp({ session }: { session: Session }) {
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
                 keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
               >
-                {messages.length === 0 ? (
+                {tab === 'generate' ? (
+                  <GenerateScreen
+                    token={session.token}
+                    top={4}
+                    bottom={TAB_BAR_HEIGHT + 24}
+                    items={generated}
+                    onMade={img => setGenerated(list => [img, ...list.filter(x => x.id !== img.id)])}
+                    onOpen={openEditor}
+                  />
+                ) : tab === 'view' ? (
+                  <ViewScreen
+                    token={session.token}
+                    top={4}
+                    bottom={TAB_BAR_HEIGHT + 24}
+                    messages={messages}
+                    generated={generated}
+                    onOpenImage={openEditor}
+                    onOpenHtml={file => { tap(); setViewing({ id: 'view-tab', file }); }}
+                  />
+                ) : messages.length === 0 ? (
                   <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.welcome} scrollEnabled={false} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
                     {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
                       <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
                       <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
                       <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
+                      {privateChat ? (
+                        <View style={styles.privateNote}>
+                          <GhostGlyph size={18} color={c.sub} />
+                          <Text style={[styles.privateNoteText, { color: c.sub }]}>You’re in Private Chat. This chat won’t be saved to your history, and nothing from it is used to train models.</Text>
+                        </View>
+                      ) : null}
                     </>}
                   </ScrollView>
                 ) : (
@@ -1357,6 +1418,7 @@ function ZenApp({ session }: { session: Session }) {
                 )}
 
                 {/* Message bar, pinned to the bottom */}
+                {tab === 'chat' ? (
                 <View style={styles.composerWrap}>
                   {attachments.length ? (
                     <View style={styles.attachRow}>
@@ -1444,7 +1506,13 @@ function ZenApp({ session }: { session: Session }) {
                     </Animated.View>
                   </View>
                 </View>
+                ) : null}
               </KeyboardAvoidingView>
+              {/* Claude-style floating Liquid Glass tab bar; hidden while the keyboard is up so the composer docks right above the keyboard. */}
+              {keyboardHeight === 0 && !focused ? (
+                <GlassTabBar tab={tab} onChange={setTab} bottom={4} />
+              ) : null}
+              {tab === 'chat' && keyboardHeight === 0 && !focused ? <View style={{ height: TAB_BAR_HEIGHT + 6 }} pointerEvents="none" /> : null}
             </Animated.View>
           </SafeAreaView>
           <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
@@ -1537,6 +1605,11 @@ const styles = StyleSheet.create({
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
+  headerCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', marginHorizontal: 8 },
+  headerTitleTight: { flex: 0, marginHorizontal: 0 },
+  headerPrivateSub: { fontSize: 12, marginTop: 1 },
+  privateNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 22, marginHorizontal: 36, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.05)' },
+  privateNoteText: { flex: 1, fontSize: 13.5, lineHeight: 19, textAlign: 'left' },
   headerTitle: { flex: 1, textAlign: 'center', color: '#F4F4F5', fontSize: 17, fontWeight: '600', marginHorizontal: 8, letterSpacing: -0.2 },
 
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 28 },
@@ -1585,23 +1658,23 @@ const styles = StyleSheet.create({
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 8, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 
   drawer: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0B0B0B', paddingHorizontal: 14 },
-  drawerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 10 },
+  drawerHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, marginBottom: 14, paddingHorizontal: 2 },
   drawerBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   drawerLogo: { width: 30, height: 30 },
   drawerTitle: { color: '#F4F4F5', fontSize: 22, fontWeight: '700' },
   searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, borderRadius: 22, paddingHorizontal: 14 },
   searchInput: { flex: 1, color: '#F4F4F5', fontSize: 16 },
-  drawerNew: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 12, borderRadius: 14 },
-  drawerNewText: { color: '#F4F4F5', fontSize: 16, fontWeight: '600' },
-  drawerSection: { color: '#71717A', fontSize: 13, fontWeight: '600', marginTop: 12, marginBottom: 4, paddingHorizontal: 12 },
+  drawerNew: { flexDirection: 'row', alignItems: 'center', gap: 14, height: 48, paddingHorizontal: 12, borderRadius: 14 },
+  drawerNewText: { color: '#F4F4F5', fontSize: 17, fontWeight: '500' },
+  drawerSection: { color: '#8E8E93', fontSize: 13, fontWeight: '500', marginTop: 18, marginBottom: 6, paddingHorizontal: 12 },
   drawerList: { paddingBottom: 20 },
   drawerEmpty: { color: '#71717A', fontSize: 15, paddingHorizontal: 12, paddingTop: 10 },
-  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14 },
+  chatRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, marginBottom: 2 },
   chatPending: { color: '#8E8E93', fontSize: 11, marginTop: 2 },
-  chatRowActive: { backgroundColor: '#1C1C1F' },
+  chatRowActive: { backgroundColor: 'rgba(255,255,255,0.08)' },
   chatRowPressed: { backgroundColor: '#232326' },
-  chatRowText: { flex: 1, color: '#E4E4E7', fontSize: 16 },
-  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#26262A' },
+  chatRowText: { flex: 1, color: '#E4E4E7', fontSize: 16.5, fontWeight: '400' },
+  profileRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, paddingVertical: 10, marginTop: 6, borderRadius: 16, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.08)' },
   avatar: { width: 36, height: 36, borderRadius: 18 },
   avatarFallback: { backgroundColor: ACCENT, alignItems: 'center', justifyContent: 'center' },
   avatarLetter: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },

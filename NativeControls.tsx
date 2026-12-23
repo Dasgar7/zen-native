@@ -1,10 +1,10 @@
 import React from 'react';
 import { Platform, Pressable, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { Host, Button, Menu, VStack, Capsule, Image as SwiftUIImage } from '@expo/ui/swift-ui';
+import { Host, Button, Menu, VStack, Capsule, RNHostView, Image as SwiftUIImage } from '@expo/ui/swift-ui';
 import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod, frame, foregroundStyle, font } from '@expo/ui/swift-ui/modifiers';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import { GlassButton, GlassSurface as NativeGlassSurface, liquidGlassAvailable } from './src/NativeGlass';
 
 const isIOS = Platform.OS === 'ios';
@@ -103,22 +103,51 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
  * Round native glass button. Real interactive Apple Liquid Glass on iOS 26+,
  * chrome-material blur elsewhere.
  */
+/** Every header button label sits in this same box, so all the glass circles come out the same diameter. */
+const HEADER_LABEL_BOX = 22;
+
 /**
  * Claude-style two-line menu icon, drawn natively in SwiftUI: top line longer, bottom
  * line shorter, both left-aligned with rounded caps.
  */
 export function TwoLineMenuLabel({ color = '#FFFFFF' }: { color?: string }) {
   return (
-    <VStack alignment="leading" spacing={6}>
+    <VStack alignment="leading" spacing={6} modifiers={[frame({ width: HEADER_LABEL_BOX, height: HEADER_LABEL_BOX })]}>
       <Capsule cornerStyle="circular" modifiers={[frame({ width: 18, height: 2 }), foregroundStyle(color)]} />
       <Capsule cornerStyle="circular" modifiers={[frame({ width: 11.5, height: 2 }), foregroundStyle(color)]} />
     </VStack>
   );
 }
 
+/**
+ * Claude-style ghost icon for Private Chat, drawn as SVG and hosted inside the native
+ * SwiftUI glass button (SF Symbols has no ghost). Outline when off, filled when on.
+ */
+export function GhostLabel({ size = 22, color = '#FFFFFF', filled = false }: { size?: number; color?: string; filled?: boolean }) {
+  const body = 'M12 3.2c-4.1 0-6.9 3-6.9 7v8.9c0 .8.9 1.2 1.5.7l1.5-1.3c.4-.3.9-.3 1.3 0l1.3 1.1c.4.4 1 .4 1.4 0l1.2-1.1c.4-.3.9-.3 1.3 0l1.5 1.3c.6.5 1.5.1 1.5-.7v-8.9c0-4-2.8-7-6.9-7Z';
+  return (
+    <VStack modifiers={[frame({ width: HEADER_LABEL_BOX, height: HEADER_LABEL_BOX })]}>
+    <RNHostView matchContents>
+      <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        {filled
+          ? <Path d={body} fill={color} />
+          : <Path d={body} stroke={color} strokeWidth={1.9} strokeLinejoin="round" fill="none" />}
+        <Circle cx={9.4} cy={10.4} r={1.25} fill={filled ? '#000000' : color} />
+        <Circle cx={14.6} cy={10.4} r={1.25} fill={filled ? '#000000' : color} />
+      </Svg>
+    </RNHostView>
+    </VStack>
+  );
+}
+
 /** SF Symbol drawn natively as a SwiftUI button label, sized and weighted to match Claude's header icons. */
 export function SymbolLabel({ systemName, size = 19, color = '#FFFFFF' }: { systemName: string; size?: number; color?: string }) {
-  return <SwiftUIImage systemName={systemName as any} modifiers={[font({ size, weight: 'medium' }), foregroundStyle(color)]} />;
+  return (
+    <SwiftUIImage
+      systemName={systemName as any}
+      modifiers={[font({ size, weight: 'medium' }), foregroundStyle(color), frame({ width: HEADER_LABEL_BOX, height: HEADER_LABEL_BOX })]}
+    />
+  );
 }
 
 export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 44, iconSize = 20, color = '#F4F4F5', nativeIcon, children, reduceTransparency }: {
