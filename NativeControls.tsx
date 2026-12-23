@@ -1,16 +1,14 @@
-import React, { useRef } from 'react';
-import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { BlurView } from 'expo-blur';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import React from 'react';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { Host, Button, Menu } from '@expo/ui/swift-ui';
 import { buttonBorderShape, buttonStyle, controlSize, labelStyle, tint, disabled as disabledMod } from '@expo/ui/swift-ui/modifiers';
-import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SymbolView } from 'expo-symbols';
+import Svg, { Path, Rect } from 'react-native-svg';
+import { GlassFill, GlassPressable, liquidGlassAvailable } from './src/NativeGlass';
 
 const isIOS = Platform.OS === 'ios';
-const glass = isIOS && (() => { try { return isLiquidGlassAvailable(); } catch { return false; } })();
+const glass = liquidGlassAvailable();
 const tap = () => { Haptics.selectionAsync().catch(() => {}); };
 
 type Fallback = { style?: StyleProp<ViewStyle>; glyph: string; glyphStyle?: StyleProp<TextStyle> };
@@ -69,10 +67,14 @@ export function GlassMenu({ items, plain, fallback }: {
   );
 }
 
-/** Message bar surface: real Liquid Glass on iOS 26+, existing soft style elsewhere. */
+/** Message bar surface: real Liquid Glass on iOS 26+, native blur elsewhere. */
 export function GlassSurface({ style, glassStyle, children }: { style: StyleProp<ViewStyle>; glassStyle?: StyleProp<ViewStyle>; children: React.ReactNode }) {
-  if (glass) return <GlassView glassEffectStyle="regular" colorScheme="dark" style={[style, glassStyle]}>{children}</GlassView>;
-  return <View style={style}>{children}</View>;
+  return (
+    <View style={[{ overflow: 'hidden' }, style, glassStyle]}>
+      <GlassFill radius={28} />
+      {children}
+    </View>
+  );
 }
 
 export type ChatMode = 'thinking' | 'fast';
@@ -99,57 +101,27 @@ export function ModeMenu({ mode, onChange, busyLabel, fallback }: {
 }
 
 /**
- * Perfectly round soft glass button. Built by hand so it looks the same on
- * every iOS version and never changes shape: a soft grey frosted fill, a top
- * sheen, a thin light arc and a hairline edge. It only fades on press.
+ * Round native glass button. Liquid Glass on iOS 26+, chrome-material blur
+ * elsewhere. Spring scale on press; the glass itself stays fully opaque.
  */
-export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 48, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
+export function GlassCircleButton({ systemImage, glyph, label, onPress, size = 44, iconSize = 20, color = '#F4F4F5', children, reduceTransparency }: {
   systemImage: string; glyph: string; label: string; onPress: () => void; size?: number; iconSize?: number; color?: string;
   /** A custom icon. When given, it replaces the system image. */
   children?: React.ReactNode;
+  /** Use the blur fallback while a parent is sliding, so the circle stays round. */
   reduceTransparency?: boolean;
 }) {
   const r = size / 2;
-  const press = useRef(new Animated.Value(0)).current;
-  const setPress = (to: number) => {
-    Animated.timing(press, { toValue: to, duration: 120, useNativeDriver: true }).start();
-  };
-  const opacity = press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.82] });
   const icon = children ?? (isIOS
     ? <SymbolView name={systemImage as any} size={iconSize} tintColor={color} />
     : <Text style={{ color, fontSize: iconSize, textAlign: 'center' }}>{glyph}</Text>);
-  const layer = { position: 'absolute' as const, left: 0, top: 0, width: size, height: size, borderRadius: r };
-  const gid = `zenCircleSheen${size}`;
   return (
-    <Animated.View style={[styles.circleShadow, { width: size, height: size, borderRadius: r }]}>
-      <Animated.View style={{ width: size, height: size, borderRadius: r, opacity }}>
-        <Pressable
-          onPress={() => { tap(); onPress(); }}
-          onPressIn={() => setPress(1)}
-          onPressOut={() => setPress(0)}
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          hitSlop={6}
-          style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}
-        >
-          <View pointerEvents="none" style={[layer, styles.circleBase]} />
-          <Svg pointerEvents="none" style={layer} width={size} height={size}>
-            <Defs>
-              <LinearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#FFFFFF" stopOpacity={0.22} />
-                <Stop offset="0.5" stopColor="#FFFFFF" stopOpacity={0.05} />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity={0.0} />
-              </LinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width={size} height={size} fill={`url(#${gid})`} />
-          </Svg>
-          <Svg pointerEvents="none" style={layer} width={size} height={size} viewBox="0 0 48 48">
-            <Path d="M10 13.5 A18.5 18.5 0 0 1 38 13.5" stroke="#FFFFFF" strokeOpacity={0.28} strokeWidth={1} fill="none" strokeLinecap="round" />
-          </Svg>
-          {icon}
-        </Pressable>
-      </Animated.View>
-    </Animated.View>
+    <GlassPressable onPress={onPress} label={label} style={{ width: size, height: size }}>
+      <View style={[styles.circleFrame, { width: size, height: size, borderRadius: r }]}>
+        <GlassFill radius={r} interactive forceFallback={reduceTransparency} />
+        {icon}
+      </View>
+    </GlassPressable>
   );
 }
 
@@ -159,29 +131,30 @@ export function SendButton({ onPress, onStop, isDisabled, busy, size = 44 }: {
 }) {
   const off = !busy && isDisabled;
   const r = size / 2;
-  const frame: ViewStyle = { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.18)' };
-  // Solid logo green when there is text to send, so it looks the same in every bar state.
   const tintBg = busy ? 'rgba(255,255,255,0.16)' : isDisabled ? 'transparent' : '#0DB14B';
   const color = isDisabled && !busy ? 'rgba(255,255,255,0.45)' : '#FFFFFF';
   return (
-    <Pressable onPress={() => { if (off) return; tap(); if (busy) onStop?.(); else onPress(); }} disabled={off} accessibilityRole="button" accessibilityLabel={busy ? 'Stop' : 'Send message'} accessibilityState={{ disabled: !!off }} hitSlop={8}
-      style={({ pressed }) => [{ width: size, height: size, borderRadius: r, opacity: pressed && !off ? 0.7 : 1 }]}>
-      <BlurView tint="dark" intensity={60} style={[frame, { borderRadius: r, backgroundColor: tintBg }]}>
+    <GlassPressable
+      onPress={() => { if (busy) onStop?.(); else onPress(); }}
+      disabled={off}
+      label={busy ? 'Stop' : 'Send message'}
+      hitSlop={8}
+      style={{ width: size, height: size }}
+    >
+      <View style={{ width: size, height: size, borderRadius: r, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: tintBg }}>
+        {isDisabled && !busy ? <GlassFill radius={r} /> : null}
         <Svg width={size * 0.5} height={size * 0.5} viewBox="0 0 24 24" fill="none">
           {busy
             ? <Rect x="7" y="7" width="10" height="10" rx="2" fill={color} />
             : <Path d="M12 19V5M6 11l6-6 6 6" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />}
         </Svg>
-      </BlurView>
-    </Pressable>
+      </View>
+    </GlassPressable>
   );
 }
 
 const styles = StyleSheet.create({
-  // Soft drop shadow under the glass circle, plus elevation on Android.
-  circleShadow: { shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
-  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.2)' },
-  circleBase: { backgroundColor: 'rgba(66,66,70,0.72)' },
+  circleFrame: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
 });
 
 /** "+" button that opens a native menu (mode picker now, uploads later). */

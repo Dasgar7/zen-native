@@ -13,6 +13,7 @@ import { useAuth } from './auth';
 import { useTheme, type Scheme } from './theme';
 import { pickProfilePhoto } from './photo';
 import { saveAvatarData } from './avatar';
+import { GlassCircleButton } from '../NativeControls';
 
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
@@ -92,9 +93,7 @@ export function SettingsScreen({ onClose, onSignOut, onChangePhone }: {
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
-        <Pressable onPress={() => { tap(); onClose(); }} accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} style={styles.back}>
-          <Glyph ios="chevron.left" android="‹" size={22} color={c.text} />
-        </Pressable>
+        <GlassCircleButton systemImage="chevron.left" glyph="‹" label="Back" size={40} iconSize={18} color={c.text} onPress={onClose} />
         <Text style={[styles.title, { color: c.text }]}>Settings</Text>
         <View style={styles.back} />
       </View>
