@@ -59,6 +59,25 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm install --no-audit --no-fund
+      - name: Patch expo-modules-jsi Swift data-race error (Xcode 26.2+)
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift")
+          s = p.read_text()
+          if "slotAddress" in s:
+              print("expo-modules-jsi already patched")
+          else:
+              a = "    nonisolated(unsafe) let slot = buffer.baseAddress!\n"
+              b = "        try encode(JavaScriptValue.Slot(slot), runtime)\n"
+              assert s.count(a) == 1, "pattern a not found exactly once"
+              assert s.count(b) == 1, "pattern b not found exactly once"
+              s = s.replace(a, "    let slot = buffer.baseAddress!\n    // Pass the address as a plain integer so the isolated closure doesn't capture a non-Sendable pointer.\n    let slotAddress = UInt(bitPattern: slot)\n")
+              s = s.replace(b, "        let slot = UnsafeMutablePointer<facebook.jsi.Value>(bitPattern: slotAddress)!\n        try encode(JavaScriptValue.Slot(slot), runtime)\n")
+              p.write_text(s)
+              print("patched", p)
+          PY
+          grep -n "slotAddress" node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
       - name: Record cache keys
         id: keys
         run: |
