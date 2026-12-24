@@ -42,9 +42,42 @@ export function systemPrompt(name?: string): string {
     'Answer short and clear, and always finish the thought.',
     'Never answer "I do not know" or ask for more context when the question is factual. Say what you know, and be honest about it. If you truly have nothing, say in one line that live search is coming to Zen.',
     'Never say you cannot do something. If Dasgar asks for code, a game, a prompt, a userscript, a file, a video or an edit, do it or give the closest complete working result now.',
+    'Dasgar often writes short slang and texting forms (wsp = what\'s up, wsg = what\'s good, wbu = what about you, hru = how are you, wyd = what are you doing, idk = I don\'t know, ngl, fr, tbh, lol, brb, omg, ty, thx, pls, u, ur, rn, sup). Treat them as normal words. Answer naturally and in a friendly way, and never call such a message incomplete or ask him to rephrase.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
+}
+
+/** Texting forms and slang, so a short chat message reaches Smith as normal words. */
+const SLANG: Record<string, string> = {
+  wsp: "what's up?", wsg: "what's good?", wbu: 'what about you?', hbu: 'how about you?',
+  hru: 'how are you?', hruu: 'how are you?', wyd: 'what are you doing?', wcyd: 'what can you do?',
+  sup: "what's up?", wassup: "what's up?", waddup: "what's up?", yo: 'hey', hiya: 'hi',
+  idk: "I don't know", dunno: "I don't know", idc: "I don't care", nvm: 'never mind',
+  ngl: 'honestly', tbh: 'to be honest', fr: 'for real', icl: 'honestly', istg: 'I swear',
+  lol: 'haha', lmao: 'haha', rofl: 'haha', lmfao: 'haha', omg: 'oh my god', omfg: 'oh my god',
+  brb: 'be right back', afk: 'away from keyboard', omw: 'on my way', cya: 'see you', gn: 'good night', gm: 'good morning',
+  pls: 'please', plz: 'please', thx: 'thanks', ty: 'thanks', tysm: 'thank you so much', np: 'no problem', yw: "you're welcome",
+  imo: 'in my opinion', imho: 'in my opinion', btw: 'by the way', fyi: 'for your information', asap: 'as soon as possible',
+  rn: 'right now', rly: 'really', srsly: 'seriously', cuz: 'because', bc: 'because', abt: 'about', ppl: 'people', msg: 'message',
+  lmk: 'let me know', hmu: 'message me', ig: 'I guess', tf: 'what the heck', wtf: 'what the heck', wth: 'what the heck',
+  gg: 'good game', sheesh: 'wow', bet: 'ok', sus: 'suspicious', cap: 'a lie', smh: 'shaking my head',
+  u: 'you', ur: 'your', r: 'are', k: 'ok', y: 'why', w: 'with', uwu: 'haha', ye: 'yes', yep: 'yes', yea: 'yes',
+};
+
+/** Expands slang and texting forms in a user message; other words stay as they are. */
+export function expandSlang(text: string): string {
+  // Long text or code stays untouched: only short chat lines are expanded.
+  if (text.length > 120 || /[\n`]/.test(text)) return text;
+  return text.replace(/[A-Za-z]+(?:'[A-Za-z]+)?/g, (word, offset: number, whole: string) => {
+    const lower = word.toLowerCase();
+    const hit = SLANG[lower];
+    if (!hit) return word;
+    // Only whole short messages get capitalization and punctuation; inside a sentence keep the plain meaning.
+    const isWhole = whole.trim().toLowerCase() === lower;
+    if (!isWhole) return hit.replace(/[?!]+$/, '');
+    return hit.charAt(0).toUpperCase() + hit.slice(1);
+  });
 }
 
 /** Turn the app's messages into Gemini contents. Empty parts and empty turns drop out. */
@@ -65,7 +98,8 @@ export function buildContents(messages: ChatMessageInput[]): GeminiContent[] {
         const name = typeof part.name === 'string' && part.name.trim() ? part.name.trim().slice(0, 120) : 'file';
         parts.push({ text: `Attached file "${name}":\n${part.text.trim().slice(0, 60000)}` });
       } else if ((!part.type || part.type === 'text') && typeof part.text === 'string' && part.text.trim()) {
-        parts.push({ text: part.text.trim() });
+        const said = part.text.trim();
+        parts.push({ text: role === 'user' ? expandSlang(said) : said });
       }
     }
     if (!parts.length) continue;
