@@ -4,7 +4,7 @@
  * the best pages read for real text, then the answer from that text.
  * The chat route calls answerWithSearch from here.
  */
-import { CONTINUE_INSTRUCTION, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
+import { CONTINUE_INSTRUCTION, buildSmithMessages, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
 import { buildArtifacts } from './artifacts.js';
 
 // ---- Live search: GNX Search 1.0, with free fallbacks ----------------------
@@ -765,10 +765,7 @@ async function streamSmithAnswer(
   doFetch: typeof fetch,
   maxTokens = 4096,
 ): Promise<{ text: string; truncated: boolean }> {
-  let messages: Array<{ role: string; content: string }> = [
-    { role: 'system', content: systemInstruction },
-    ...contents.map(turn => ({ role: turn.role === 'model' ? 'assistant' : 'user', content: turn.parts.map(part => ('text' in part ? part.text : '[image]')).join('\n\n') })),
-  ];
+  let messages = await buildSmithMessages(systemInstruction, contents, doFetch);
   const lastUser = [...contents].reverse().find(turn => turn.role === 'user');
   const askedIdentity = identityQuestion(lastUser ? lastUser.parts.map(part => ('text' in part ? part.text : '')).join(' ') : '');
   let whole = '';

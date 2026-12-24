@@ -43,6 +43,7 @@ export function systemPrompt(name?: string): string {
     'Never answer "I do not know" or ask for more context when the question is factual. Say what you know, and be honest about it. If you truly have nothing, say in one line that live search is coming to Zen.',
     'Never say you cannot do something. If Dasgar asks for code, a game, a prompt, a userscript, a file, a video or an edit, do it or give the closest complete working result now.',
     'Dasgar often writes short slang and texting forms (wsp = what\'s up, wsg = what\'s good, wbu = what about you, hru = how are you, wyd = what are you doing, idk = I don\'t know, ngl, fr, tbh, lol, brb, omg, ty, thx, pls, u, ur, rn, sup). Treat them as normal words. Answer naturally and in a friendly way, and never call such a message incomplete or ask him to rephrase. For a greeting like hi, yo or wsp, reply in one short casual line like a friend and ask what is going on.',
+    'When a photo is attached, read the text given from the photo and answer the exercise or question in it directly. If the photo asks to mark wrong or correct sentences, list each sentence and say which is correct or wrong. Never write games or unrelated text for a photo of schoolwork. Never repeat prompts.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
@@ -114,6 +115,65 @@ export function buildContents(messages: ChatMessageInput[]): GeminiContent[] {
   // A reply needs a user turn first.
   while (out.length && out[0]!.role !== 'user') out.shift();
   return out;
+}
+
+/** Reads the text in a photo with the free OCR.space service. Empty string when it fails. */
+export async function ocrImage(mimeType: string, data: string, doFetch: typeof fetch = fetch): Promise<string> {
+  try {
+    const mime = /^image\/[a-z0-9.+-]+$/i.test(mimeType) ? mimeType : 'image/jpeg';
+    const body = new URLSearchParams({
+      base64Image: `data:${mime};base64,${data}`,
+      language: 'eng',
+      isOverlayRequired: 'false',
+      scale: 'true',
+      OCREngine: '2',
+    });
+    const res = await doFetch('https://api.ocr.space/parse/image', {
+      method: 'POST',
+      headers: {
+        apikey: (process.env.OCR_SPACE_KEY || 'helloworld').trim(),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    });
+    if (!res.ok) return '';
+    const json = await res.json() as any;
+    const text = Array.isArray(json?.ParsedResults)
+      ? json.ParsedResults.map((r: any) => String(r?.ParsedText || '')).join('\n').trim()
+      : '';
+    return text.slice(0, 6000);
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Messages for GNX Smith. Photos are read with OCR first, so Smith gets the
+ * words in the picture instead of a bare "[image]" placeholder.
+ */
+export async function buildSmithMessages(
+  systemInstruction: string,
+  contents: GeminiContent[],
+  doFetch: typeof fetch = fetch,
+): Promise<Array<{ role: string; content: string }>> {
+  const messages: Array<{ role: string; content: string }> = [{ role: 'system', content: systemInstruction }];
+  for (const turn of contents) {
+    const pieces: string[] = [];
+    for (const part of turn.parts) {
+      if ('text' in part) {
+        if (part.text.trim()) pieces.push(part.text.trim());
+      } else {
+        const text = await ocrImage(part.inline_data.mime_type, part.inline_data.data, doFetch);
+        pieces.push(text
+          ? `[A photo was attached. Text read from the photo:\n${text}\nAnswer Dasgar's request about this photo.]`
+          : '[A photo was attached, but no text could be read from it. Tell Dasgar in one short line that the photo text was not clear and ask him to type it.]');
+      }
+    }
+    const content = pieces.join('\n\n').trim();
+    if (!content) continue;
+    messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content });
+  }
+  return messages;
 }
 
 /** The URL for one streamed answer. The key stays in the query string of this call only. */
@@ -293,14 +353,7 @@ async function streamSmith(options: {
   doFetch: typeof fetch;
   maxTokens?: number;
 }): Promise<{ truncated: boolean }> {
-  let messages: Array<{ role: string; content: string }> = [
-    { role: 'system', content: options.systemInstruction },
-  ];
-  for (const turn of options.contents) {
-    const text = turn.parts.map(p => ('text' in p ? p.text : '[image]')).join('\n\n').trim();
-    if (!text) continue;
-    messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content: text });
-  }
+  let messages = await buildSmithMessages(options.systemInstruction, options.contents, options.doFetch);
   const maxTokens = options.maxTokens || 4096;
   // A long answer (a full game or page) can hit the token limit. Ask Smith to
   // go on from the last word until the answer is whole, up to 5 parts.
