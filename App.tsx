@@ -23,6 +23,7 @@ import { ArtifactCard } from './src/ArtifactCard';
 import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
 import { SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, GlassBackdrop, RoundButton, SendButton } from './src/BarButtons';
+import { MessageMenu, SelectTextSheet, type MessageMenuAction, type MessageMenuAnchor } from './src/MessageMenu';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
 import { ThoughtCard } from './src/ThoughtCard';
 import { cacheAvatar, loadAvatar } from './src/avatar';
@@ -282,7 +283,11 @@ function ZenApp({ session }: { session: Session }) {
   const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
+  const [menuFor, setMenuFor] = useState<ChatMessage | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MessageMenuAnchor | null>(null);
+  const [selectText, setSelectText] = useState<string | null>(null);
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
   // The bar stays tall while it has text, even with the keyboard down.
   const draftHasText = useRef(false);
   draftHasText.current = draft.trim().length > 0;
@@ -804,7 +809,7 @@ function ZenApp({ session }: { session: Session }) {
     const assistantId = newId();
     // A retry keeps the user turn that is already on screen, and drops the
     // failed answer, so the list never shows the same question twice.
-    const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
+    const cleaned = messagesRef.current.filter(m => !(m.role === 'assistant' && m.error));
     const history = retry ? cleaned : [...cleaned, userMsg];
     const answerMsg: ChatMessage = { id: assistantId, role: 'assistant', text: '', sources: [], steps: [], thoughts: [], thoughtSeconds: undefined };
     setMessages([...history, answerMsg]);
@@ -1045,6 +1050,57 @@ function ZenApp({ session }: { session: Session }) {
   // The backdrop fades on the same value as the slide, so they move together.
   const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+  messagesRef.current = messages;
+
+  const openMessageMenu = (item: ChatMessage, pageX: number, pageY: number) => {
+    if (!item.text?.trim() || (busy && item.id === lastAssistant?.id)) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    setMenuAnchor({ x: Math.max(16, pageX - 24), y: Math.max(72, pageY - 18), width: 120, height: 36 });
+    setMenuFor(item);
+  };
+
+  const retryTurn = (item: ChatMessage) => {
+    if (busy) return;
+    const list = messagesRef.current;
+    const index = list.findIndex(message => message.id === item.id);
+    if (index < 0) return;
+    let userIndex = item.role === 'user' ? index : -1;
+    if (userIndex < 0) {
+      for (let i = index; i >= 0; i--) if (list[i]?.role === 'user') { userIndex = i; break; }
+    }
+    const user = userIndex >= 0 ? list[userIndex] : undefined;
+    if (!user?.text.trim()) return;
+    messagesRef.current = list.slice(0, userIndex);
+    setMessages(messagesRef.current);
+    void send(user.text);
+  };
+
+  const runMenuAction = (action: MessageMenuAction) => {
+    const item = menuFor;
+    setMenuFor(null);
+    if (!item) return;
+    if (action === 'copy') {
+      Clipboard.setStringAsync(item.text).catch(() => undefined);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      return;
+    }
+    if (action === 'send') {
+      Share.share({ message: item.text }).catch(() => undefined);
+      return;
+    }
+    if (action === 'select') {
+      setSelectText(item.text);
+      return;
+    }
+    if (action === 'edit' && item.role === 'user') {
+      setDraft(item.text);
+      setFocused(true);
+      grow(1);
+      setTimeout(() => inputRef.current?.focus(), 40);
+      return;
+    }
+    if (action === 'retry') retryTurn(item);
+  };
 
   /** The plus orb opens the menu: attach media or pick a creation mode. */
   const cycleMode = useCallback(() => {
@@ -1164,7 +1220,12 @@ function ZenApp({ session }: { session: Session }) {
     if (item.role === 'user') {
       return (
         <View style={styles.userRow}>
-          <View style={styles.userBubble}>
+          <Pressable
+            onLongPress={event => openMessageMenu(item, event.nativeEvent.pageX, event.nativeEvent.pageY)}
+            delayLongPress={350}
+            style={styles.userBubble}
+            accessibilityLabel="Message"
+          >
             {item.attachments && item.attachments.length ? (
               <View style={styles.attachPreviews}>
                 {item.attachments.map(a => (
@@ -1174,8 +1235,8 @@ function ZenApp({ session }: { session: Session }) {
                 ))}
               </View>
             ) : null}
-            {item.text ? <Text selectable style={styles.userText}>{item.text}</Text> : null}
-          </View>
+            {item.text ? <Text style={styles.userText}>{item.text}</Text> : null}
+          </Pressable>
         </View>
       );
     }
@@ -1210,7 +1271,12 @@ function ZenApp({ session }: { session: Session }) {
         {item.searchNote && streaming && !hasProcess ? (
           <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
         ) : null}
-        <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
+        <Pressable
+          onLongPress={event => openMessageMenu(item, event.nativeEvent.pageX, event.nativeEvent.pageY)}
+          delayLongPress={350}
+        >
+          <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
+        </Pressable>
         {item.html ? (
           <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
         ) : null}
@@ -1591,6 +1657,14 @@ function ZenApp({ session }: { session: Session }) {
           <VoiceMode token={session.token} onAsk={askVoice} onClose={() => setVoiceOpen(false)} />
         </View>
       ) : null}
+      <MessageMenu
+        visible={!!menuFor}
+        anchor={menuAnchor}
+        isUser={menuFor?.role === 'user'}
+        onClose={() => setMenuFor(null)}
+        onAction={runMenuAction}
+      />
+      {selectText ? <SelectTextSheet text={selectText} onClose={() => setSelectText(null)} /> : null}
       {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
     </View>
   );
