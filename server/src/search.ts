@@ -493,7 +493,7 @@ export async function gnxSearch(
   const key = (process.env.GNX_SEARCH_KEY || '').trim();
   const controller = new AbortController();
   // The free search server sleeps when it is idle; give it time to wake up.
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const res = await doFetch(`${base}/v1/search`, {
       method: 'POST',
@@ -574,7 +574,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
     new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms)),
   ]);
   // Speed: never wait long for the search. What is ready in time is used.
-  const gnxPromise = within(gnxSearch(cleaned, doFetch).catch(() => null), 4500, null);
+  const gnxPromise = within(gnxSearch(cleaned, doFetch).catch(() => null), 7000, null);
   const [free, gnx] = await Promise.all([
     within(freeSearch(question, doFetch).catch(() => [] as FoundPage[]), 5000, [] as FoundPage[]),
     gnxPromise,
