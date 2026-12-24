@@ -611,7 +611,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
 
   // Read the best pages for real text: the model gets text, not just links.
   const parts: SearchPart[] = [];
-  const toRead = ranked.slice(0, 3);
+  const toRead = ranked.slice(0, 4);
   const texts = await Promise.all(toRead.map(async page => {
     if (page.text && page.text.length >= 160) return page.text;
     if (/^news\.google\.com$/i.test(siteOf(page.url))) return '';
@@ -630,7 +630,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   }
   const filled: FoundPage[] = ranked.map((page, index) => {
     const text = byUrl.get(page.url);
-    const limit = index < 2 ? 1300 : 800;
+    const limit = index < 2 ? 2800 : 1500;
     const body = text ? text.slice(0, limit) : (page.snippet || page.text || page.title);
     return { ...page, text: body };
   });
