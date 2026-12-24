@@ -1,8 +1,10 @@
-/** Dark or light, kept on the device. */
+/** Match device, dark, or light, kept on the device. */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type Scheme = 'dark' | 'light';
+export type ThemePreference = 'system' | Scheme;
 
 export type Colors = {
   bg: string;
@@ -27,25 +29,50 @@ const LIGHT: Colors = {
 
 const KEY = 'zen.theme.v1';
 
-type ThemeState = { scheme: Scheme; setScheme: (next: Scheme) => void; c: Colors };
+function isPreference(value: string | null): value is ThemePreference {
+  return value === 'system' || value === 'dark' || value === 'light';
+}
+
+function resolveScheme(preference: ThemePreference, system: string | null | undefined): Scheme {
+  if (preference === 'light' || preference === 'dark') return preference;
+  return system === 'light' ? 'light' : 'dark';
+}
+
+type ThemeState = {
+  scheme: Scheme;
+  preference: ThemePreference;
+  setPreference: (next: ThemePreference) => void;
+  setScheme: (next: Scheme) => void;
+  c: Colors;
+};
 
 const ThemeContext = createContext<ThemeState | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [scheme, setSchemeState] = useState<Scheme>('dark');
+  const systemScheme = useColorScheme();
+  const [preference, setPreferenceState] = useState<ThemePreference>('system');
 
   useEffect(() => {
     AsyncStorage.getItem(KEY)
-      .then(value => { if (value === 'light' || value === 'dark') setSchemeState(value); })
+      .then(value => { if (isPreference(value)) setPreferenceState(value); })
       .catch(() => undefined);
   }, []);
 
-  const setScheme = useCallback((next: Scheme) => {
-    setSchemeState(next);
+  const setPreference = useCallback((next: ThemePreference) => {
+    setPreferenceState(next);
     AsyncStorage.setItem(KEY, next).catch(() => undefined);
   }, []);
 
-  const value = useMemo<ThemeState>(() => ({ scheme, setScheme, c: scheme === 'light' ? LIGHT : DARK }), [scheme, setScheme]);
+  const setScheme = useCallback((next: Scheme) => {
+    setPreference(next);
+  }, [setPreference]);
+
+  const scheme = resolveScheme(preference, systemScheme);
+
+  const value = useMemo<ThemeState>(
+    () => ({ scheme, preference, setPreference, setScheme, c: scheme === 'light' ? LIGHT : DARK }),
+    [scheme, preference, setPreference, setScheme],
+  );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

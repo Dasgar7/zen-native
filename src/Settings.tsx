@@ -10,7 +10,7 @@ import Constants from 'expo-constants';
 import { API_BASE } from './env';
 import { saveProfile } from './api';
 import { useAuth } from './auth';
-import { useTheme, type Scheme } from './theme';
+import { useTheme, type ThemePreference } from './theme';
 import { pickProfilePhoto } from './photo';
 import { saveAvatarData } from './avatar';
 import { GlassCircleButton } from '../NativeControls';
@@ -18,6 +18,11 @@ import { GlassCircleButton } from '../NativeControls';
 const tap = () => { Haptics.selectionAsync().catch(() => undefined); };
 const APP_VERSION = Constants.expoConfig?.version || '1.0.0';
 const GREEN = '#0DB14B';
+const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
+  { value: 'system', label: 'Match device' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+];
 
 function Glyph({ ios, android, size = 18, color = '#F4F4F5' }: { ios: string; android: string; size?: number; color?: string }) {
   if (Platform.OS === 'ios') return <SymbolView name={ios as never} size={size} tintColor={color} />;
@@ -31,7 +36,7 @@ export function SettingsScreen({ onClose, onSignOut, onChangePhone }: {
 }) {
   const insets = useSafeAreaInsets();
   const { session, patchUser } = useAuth();
-  const { c, scheme, setScheme } = useTheme();
+  const { c, scheme, preference, setPreference } = useTheme();
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [photoDraft, setPhotoDraft] = useState<string | null>(null);
@@ -167,17 +172,18 @@ export function SettingsScreen({ onClose, onSignOut, onChangePhone }: {
         <Text style={[styles.section, { color: c.sub }]}>Appearance</Text>
         <View style={[styles.group, { backgroundColor: c.row, borderColor: c.border }]}>
           <View style={styles.themeRow}>
-            {(['dark', 'light'] as Scheme[]).map(option => {
-              const active = scheme === option;
+            {THEME_OPTIONS.map(option => {
+              const active = preference === option.value;
               return (
                 <Pressable
-                  key={option}
-                  onPress={() => { tap(); setScheme(option); }}
+                  key={option.value}
+                  onPress={() => { tap(); setPreference(option.value); }}
                   accessibilityRole="button"
+                  accessibilityLabel={option.label}
                   accessibilityState={{ selected: active }}
                   style={[styles.themePill, { backgroundColor: active ? GREEN : 'transparent', borderColor: active ? GREEN : c.border }]}
                 >
-                  <Text style={[styles.themeText, { color: active ? '#FFFFFF' : c.text }]}>{option === 'dark' ? 'Dark' : 'Light'}</Text>
+                  <Text numberOfLines={1} style={[styles.themeText, { color: active ? '#FFFFFF' : c.text }]}>{option.label}</Text>
                 </Pressable>
               );
             })}
@@ -274,9 +280,9 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 16 },
   rowValue: { fontSize: 15, flexShrink: 1, textAlign: 'right' },
   note: { fontSize: 12, marginTop: 2 },
-  themeRow: { flexDirection: 'row', gap: 10, padding: 12 },
-  themePill: { flex: 1, height: 40, borderRadius: 20, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  themeText: { fontSize: 15, fontWeight: '600' },
+  themeRow: { flexDirection: 'row', gap: 8, padding: 12 },
+  themePill: { flex: 1, height: 40, borderRadius: 20, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  themeText: { fontSize: 14, fontWeight: '600' },
   signOut: { fontSize: 16, fontWeight: '600', color: '#FF453A' },
   error: { color: '#FF453A', fontSize: 14, marginTop: 12, lineHeight: 19 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
