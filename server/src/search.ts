@@ -493,7 +493,7 @@ export async function gnxSearch(
   const key = (process.env.GNX_SEARCH_KEY || '').trim();
   const controller = new AbortController();
   // The free search server sleeps when it is idle; give it time to wake up.
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), 4500);
   try {
     const res = await doFetch(`${base}/v1/search`, {
       method: 'POST',
@@ -569,9 +569,14 @@ export async function freeSearch(question: string, doFetch: typeof fetch = fetch
  */
 export async function liveSearch(question: string, doFetch: typeof fetch = fetch): Promise<SearchResult | null> {
   const cleaned = cleanQuery(question);
-  const gnxPromise = gnxSearch(cleaned, doFetch).catch(() => null);
+  const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> => Promise.race([
+    p,
+    new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms)),
+  ]);
+  // Speed: never wait long for the search. What is ready in time is used.
+  const gnxPromise = within(gnxSearch(cleaned, doFetch).catch(() => null), 4500, null);
   const [free, gnx] = await Promise.all([
-    freeSearch(question, doFetch).catch(() => [] as FoundPage[]),
+    within(freeSearch(question, doFetch).catch(() => [] as FoundPage[]), 5000, [] as FoundPage[]),
     gnxPromise,
   ]);
 
@@ -606,11 +611,11 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
 
   // Read the best pages for real text: the model gets text, not just links.
   const parts: SearchPart[] = [];
-  const toRead = ranked.slice(0, 4);
+  const toRead = ranked.slice(0, 3);
   const texts = await Promise.all(toRead.map(async page => {
     if (page.text && page.text.length >= 160) return page.text;
     if (/^news\.google\.com$/i.test(siteOf(page.url))) return '';
-    const read = await readPage(page.url, terms, doFetch, 6500).catch(() => '');
+    const read = await readPage(page.url, terms, doFetch, 2500).catch(() => '');
     return read;
   }));
   const byUrl = new Map<string, string>();
@@ -625,7 +630,7 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   }
   const filled: FoundPage[] = ranked.map((page, index) => {
     const text = byUrl.get(page.url);
-    const limit = index < 2 ? 2800 : 1500;
+    const limit = index < 2 ? 1300 : 800;
     const body = text ? text.slice(0, limit) : (page.snippet || page.text || page.title);
     return { ...page, text: body };
   });
