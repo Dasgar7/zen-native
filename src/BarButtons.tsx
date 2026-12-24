@@ -14,7 +14,7 @@ export function GlassBackdrop({ radius, light, interactive }: { radius: number; 
   return <GlassFill radius={radius} light={light} interactive={interactive} />;
 }
 
-/** The + button in the closed bar: a plain white plus with no nested glass circle (Claude composer style). */
+/** The + button in the closed bar: a plus in a soft dark circle, independent of the bar press. */
 export function RoundButton({ size = 40, label, onPress, children }: {
   size?: number; label: string; systemImage?: string; onPress: () => void; children: React.ReactNode; light?: boolean;
 }) {
@@ -24,7 +24,11 @@ export function RoundButton({ size = 40, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
-      style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 }]}
+      onStartShouldSetResponder={() => true}
+      style={({ pressed }) => [{
+        width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)', opacity: pressed ? 0.7 : 1,
+      }]}
     >
       {children}
     </Pressable>
@@ -78,16 +82,17 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 
 /**
  * The button at the right edge of the bar.
- * Empty in the closed bar: native Liquid Glass with the voice waveform.
- * With text: prominent green Liquid Glass. In the open tall bar empty: glass arrow.
+ * Empty in the closed bar: a transparent voice icon with no fill, circle, or Liquid Glass.
+ * The hit target stays on this button so a voice tap does not press the message bar.
+ * With text: solid green send.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
   const activeSend = hasText && !busy;
   const off = !!tall && !hasText && !busy;
-  // Claude style: solid white circle with a dark waveform for voice, solid green with a white arrow to send.
-  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : tall ? 'transparent' : '#FFFFFF';
+  const voice = !busy && !hasText && !tall;
+  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : 'transparent';
   return (
     <Pressable
       onPress={() => { if (off) return; tapHaptic(); if (busy) onStop(); else onPress(); }}
@@ -96,9 +101,13 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
       accessibilityState={{ disabled: off }}
       hitSlop={8}
+      // Claim the touch so the interactive glass bar does not run its press animation.
+      onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: bg, transform: [{ scale: pressed ? 0.92 : 1 }],
+        backgroundColor: bg,
+        opacity: pressed && !voice ? 0.88 : 1,
+        transform: [{ scale: pressed && !voice ? 0.92 : 1 }],
       }]}
     >
       {busy ? (
@@ -108,7 +117,7 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       ) : tall ? (
         <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
       ) : (
-        <VoiceGlyph size={Math.round(size * 0.52)} color="#111114" />
+        <VoiceGlyph size={Math.round(size * 0.52)} color="#F4F4F5" />
       )}
     </Pressable>
   );

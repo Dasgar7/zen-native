@@ -1447,6 +1447,7 @@ function ZenApp({ session }: { session: Session }) {
                       style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
                       {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
+                      {/* Soft interactive press stays on the glass bar; child buttons keep their own hits. */}
                       <GlassBackdrop radius={27} light={c.bar === '#FFFFFF'} interactive />
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
@@ -1489,7 +1490,19 @@ function ZenApp({ session }: { session: Session }) {
                           accessibilityLabel="Message Zen"
                           testID="message-input"
                         />
-                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end' }} pointerEvents="box-none">
+                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [72, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end', flexDirection: 'row', justifyContent: 'flex-end' }} pointerEvents="box-none">
+                          {!draft.trim() && !busy ? (
+                            <Pressable
+                              onPress={() => { tap(); openVoice(); }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Voice input"
+                              hitSlop={6}
+                              onStartShouldSetResponder={() => true}
+                              style={({ pressed }) => [{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 }]}
+                            >
+                              <MicGlyph size={20} />
+                            </Pressable>
+                          ) : null}
                           <SendButton size={36} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
@@ -1647,7 +1660,7 @@ const styles = StyleSheet.create({
   upgradeText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
-  composerWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
+  composerWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 },
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: 'rgba(28,28,30,0.72)', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 27, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
