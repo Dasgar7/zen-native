@@ -359,10 +359,10 @@ function ZenApp({ session }: { session: Session }) {
     const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
     return room >= 102 ? 102 : 90;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
-  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [54, grownBar], extrapolate: 'clamp' });
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
   // Closed pill is a capsule; the tall bar keeps a slightly tighter 28 pt radius.
   const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 28], extrapolate: 'clamp' });
-  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 54], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
 
   // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
   const [focused, setFocused] = useState(false);
@@ -385,7 +385,7 @@ function ZenApp({ session }: { session: Session }) {
   }, [tall, winterFade]);
   // When the bar is open the "+" leaves the text line, so the text starts at the
   // left edge of the bar (20 pt), in line with the "+" below it.
-  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' });
+  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' });
 
   /** The chat list: the phone copy first (works offline), then the account's list from the server. */
   const loadThreads = useCallback(async () => {
@@ -1464,8 +1464,8 @@ function ZenApp({ session }: { session: Session }) {
                       ) : null}
                       <View style={styles.barRow}>
                         <Animated.View style={{ width: plusWidth, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                          <RoundButton size={36} label="Open plus menu" onPress={cycleMode} light={c.bar === '#FFFFFF'}>
-                            <PlusGlyph size={18} />
+                          <RoundButton size={42} label="Open plus menu" onPress={cycleMode} light={c.bar === '#FFFFFF'}>
+                            <PlusGlyph size={22} />
                           </RoundButton>
                         </Animated.View>
                         <TextInput
@@ -1490,20 +1490,8 @@ function ZenApp({ session }: { session: Session }) {
                           accessibilityLabel="Message Zen"
                           testID="message-input"
                         />
-                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [72, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end', flexDirection: 'row', justifyContent: 'flex-end' }} pointerEvents="box-none">
-                          {!draft.trim() && !busy ? (
-                            <Pressable
-                              onPress={() => { tap(); openVoice(); }}
-                              accessibilityRole="button"
-                              accessibilityLabel="Voice input"
-                              hitSlop={6}
-                              onStartShouldSetResponder={() => true}
-                              style={({ pressed }) => [{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1 }]}
-                            >
-                              <MicGlyph size={20} />
-                            </Pressable>
-                          ) : null}
-                          <SendButton size={36} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
+                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end' }} pointerEvents="box-none">
+                          <SendButton size={42} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
                       <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight }]} pointerEvents="box-none">
@@ -1666,7 +1654,7 @@ const styles = StyleSheet.create({
   barShadow: { borderRadius: 27, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 5, paddingBottom: 5 },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
-  barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 48 },
   barSecond: { overflow: 'hidden', gap: 4 },
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 8, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 

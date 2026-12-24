@@ -45,6 +45,7 @@ export function BareButton({ size = 44, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
+      onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.94 : 1 }] }]}
     >
       {children}
@@ -84,7 +85,7 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
  * The button at the right edge of the bar.
  * Empty in the closed bar: a transparent voice icon with no fill, circle, or Liquid Glass.
  * The hit target stays on this button so a voice tap does not press the message bar.
- * With text: solid green send.
+ * With text: solid white send with a dark arrow.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
@@ -92,7 +93,7 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
   const activeSend = hasText && !busy;
   const off = !!tall && !hasText && !busy;
   const voice = !busy && !hasText && !tall;
-  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : 'transparent';
+  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? '#FFFFFF' : 'transparent';
   return (
     <Pressable
       onPress={() => { if (off) return; tapHaptic(); if (busy) onStop(); else onPress(); }}
@@ -113,11 +114,11 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
       ) : hasText ? (
-        <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
+        <SendArrow size={Math.round(size * 0.5)} color="#111114" />
       ) : tall ? (
-        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
+        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
       ) : (
-        <VoiceGlyph size={Math.round(size * 0.52)} color="#F4F4F5" />
+        <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
       )}
     </Pressable>
   );
