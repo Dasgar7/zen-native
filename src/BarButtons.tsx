@@ -1,5 +1,5 @@
-import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { GlassFill, tapHaptic } from './NativeGlass';
 
@@ -93,7 +93,17 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
   const activeSend = hasText && !busy;
   const off = !!tall && !hasText && !busy;
   const voice = !busy && !hasText && !tall;
-  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? '#FFFFFF' : 'transparent';
+  const active = useRef(new Animated.Value(activeSend ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(active, {
+      toValue: activeSend ? 1 : 0,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [active, activeSend]);
+  const fillScale = active.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+  const mutedOpacity = active.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   return (
     <Pressable
       onPress={() => { if (off) return; tapHaptic(); if (busy) onStop(); else onPress(); }}
@@ -106,19 +116,36 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: bg,
+        backgroundColor: busy ? 'rgba(255,255,255,0.16)' : 'transparent',
         opacity: pressed && !voice ? 0.88 : 1,
-        transform: [{ scale: pressed && !voice ? 0.92 : 1 }],
+        transform: [{ scale: pressed && !voice ? 0.96 : 1 }],
       }]}
     >
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
-      ) : hasText ? (
-        <SendArrow size={Math.round(size * 0.5)} color="#111114" />
-      ) : tall ? (
-        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
-      ) : (
+      ) : voice ? (
         <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
+      ) : (
+        <>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderRadius: size / 2,
+                backgroundColor: '#FFFFFF',
+                opacity: active,
+                transform: [{ scale: fillScale }],
+              },
+            ]}
+          />
+          <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
+            <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={{ opacity: active }}>
+            <SendArrow size={Math.round(size * 0.5)} color="#111114" />
+          </Animated.View>
+        </>
       )}
     </Pressable>
   );
