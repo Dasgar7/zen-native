@@ -1,5 +1,5 @@
-import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
+import React, { useEffect, useRef } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { GlassFill, tapHaptic } from './NativeGlass';
 
@@ -14,7 +14,7 @@ export function GlassBackdrop({ radius, light, interactive }: { radius: number; 
   return <GlassFill radius={radius} light={light} interactive={interactive} />;
 }
 
-/** The + button in the closed bar: a plain white plus with no nested glass circle (Claude composer style). */
+/** The + button in the closed bar: a plus in a soft dark circle, independent of the bar press. */
 export function RoundButton({ size = 40, label, onPress, children }: {
   size?: number; label: string; systemImage?: string; onPress: () => void; children: React.ReactNode; light?: boolean;
 }) {
@@ -24,7 +24,11 @@ export function RoundButton({ size = 40, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
-      style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.6 : 1 }]}
+      onStartShouldSetResponder={() => true}
+      style={({ pressed }) => [{
+        width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
+        backgroundColor: 'rgba(255,255,255,0.08)', opacity: pressed ? 0.7 : 1,
+      }]}
     >
       {children}
     </Pressable>
@@ -41,6 +45,7 @@ export function BareButton({ size = 44, label, onPress, children }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
+      onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{ width: size, height: size, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.94 : 1 }] }]}
     >
       {children}
@@ -78,16 +83,27 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 
 /**
  * The button at the right edge of the bar.
- * Empty in the closed bar: native Liquid Glass with the voice waveform.
- * With text: prominent green Liquid Glass. In the open tall bar empty: glass arrow.
+ * Empty in the closed bar: a transparent voice icon with no fill, circle, or Liquid Glass.
+ * The hit target stays on this button so a voice tap does not press the message bar.
+ * With text: solid white send with a dark arrow.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
   const activeSend = hasText && !busy;
   const off = !!tall && !hasText && !busy;
-  // Claude style: solid white circle with a dark waveform for voice, solid green with a white arrow to send.
-  const bg = busy ? 'rgba(255,255,255,0.16)' : activeSend ? SEND_GREEN : tall ? 'transparent' : '#FFFFFF';
+  const voice = !busy && !hasText && !tall;
+  const active = useRef(new Animated.Value(activeSend ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(active, {
+      toValue: activeSend ? 1 : 0,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [active, activeSend]);
+  const fillScale = active.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
+  const mutedOpacity = active.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
   return (
     <Pressable
       onPress={() => { if (off) return; tapHaptic(); if (busy) onStop(); else onPress(); }}
@@ -96,19 +112,40 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       accessibilityLabel={busy ? 'Stop' : hasText ? 'Send' : tall ? 'Send' : 'Voice mode'}
       accessibilityState={{ disabled: off }}
       hitSlop={8}
+      // Claim the touch so the interactive glass bar does not run its press animation.
+      onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: bg, transform: [{ scale: pressed ? 0.92 : 1 }],
+        backgroundColor: busy ? 'rgba(255,255,255,0.16)' : 'transparent',
+        opacity: pressed && !voice ? 0.88 : 1,
+        transform: [{ scale: pressed && !voice ? 0.96 : 1 }],
       }]}
     >
       {busy ? (
         <ActivityIndicator size="small" color="#FFFFFF" />
-      ) : hasText ? (
-        <SendArrow size={Math.round(size * 0.5)} color="#FFFFFF" />
-      ) : tall ? (
-        <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.55)" />
+      ) : voice ? (
+        <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
       ) : (
-        <VoiceGlyph size={Math.round(size * 0.52)} color="#111114" />
+        <>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderRadius: size / 2,
+                backgroundColor: '#FFFFFF',
+                opacity: active,
+                transform: [{ scale: fillScale }],
+              },
+            ]}
+          />
+          <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
+            <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={{ opacity: active }}>
+            <SendArrow size={Math.round(size * 0.5)} color="#111114" />
+          </Animated.View>
+        </>
       )}
     </Pressable>
   );

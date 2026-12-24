@@ -1,13 +1,13 @@
 /**
- * Claude-style floating iOS 26 Liquid Glass bottom tab bar (Chat | Generate | View),
- * plus the Generate and View pages.
+ * Claude-style floating iOS 26 Liquid Glass bottom tab bar (Chat | Generate | Build),
+ * plus the Generate and Build pages.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Animated, Image, Keyboard, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SymbolView } from 'expo-symbols';
-import { GlassSurface } from './NativeGlass';
+import { GlassSurface, tapHaptic } from './NativeGlass';
 import { generateImage, imageUri, ImageApiError, type ZenImage } from './imageapi';
 import type { ChatMessage } from './chat';
 import type { HtmlFile } from './HtmlCard';
@@ -17,34 +17,160 @@ export type ZenTab = 'chat' | 'generate' | 'view';
 const TABS: { id: ZenTab; label: string; icon: string; activeIcon: string }[] = [
   { id: 'chat', label: 'Chat', icon: 'bubble.left.and.bubble.right', activeIcon: 'bubble.left.and.bubble.right.fill' },
   { id: 'generate', label: 'Generate', icon: 'sparkles', activeIcon: 'sparkles' },
-  { id: 'view', label: 'View', icon: 'square.stack', activeIcon: 'square.stack.fill' },
+  { id: 'view', label: 'Build', icon: 'square.stack', activeIcon: 'square.stack.fill' },
 ];
 
 export const TAB_BAR_HEIGHT = 62;
 
-/** Floating glass capsule with a soft active pill behind the selected tab. */
+const TAB_PAD = 6;
+const PILL_INSET = 4;
+const DRAG_START = 6;
+const FLICK_VX = 0.55;
+
+type Measurable = { measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => void };
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const tabIndexOf = (id: ZenTab) => Math.max(0, TABS.findIndex(item => item.id === id));
+
+/** Floating glass strip with a sliding pill that can be tapped or scrubbed. */
 export function GlassTabBar({ tab, onChange, bottom }: { tab: ZenTab; onChange: (t: ZenTab) => void; bottom: number }) {
+  const selected = tabIndexOf(tab);
+  const [preview, setPreview] = useState(selected);
+  const [barWidth, setBarWidth] = useState(320);
+  const previewRef = useRef(selected);
+  const dragging = useRef(false);
+  const barPageX = useRef(0);
+  const barWidthRef = useRef(320);
+  const rowRef = useRef<Measurable | null>(null);
+  const tabWidth = Math.max(72, (barWidth - TAB_PAD * 2) / TABS.length);
+  const pillWidth = Math.max(48, tabWidth - PILL_INSET * 2);
+  const pillLeftFor = (index: number) => TAB_PAD + index * tabWidth + PILL_INSET;
+  const indexFromX = (x: number) => clamp(Math.floor((x - TAB_PAD) / tabWidth), 0, TABS.length - 1);
+  const pillX = useRef(new Animated.Value(TAB_PAD + selected * 92 + PILL_INSET)).current;
+  const pillScaleX = useRef(new Animated.Value(1)).current;
+  const pillScaleY = useRef(new Animated.Value(1)).current;
+  const tabRef = useRef(tab);
+  const onChangeRef = useRef(onChange);
+  tabRef.current = tab;
+  onChangeRef.current = onChange;
+  barWidthRef.current = barWidth;
+
+  const metrics = () => {
+    const width = Math.max(72, (barWidthRef.current - TAB_PAD * 2) / TABS.length);
+    return {
+      tabWidth: width,
+      pillWidth: Math.max(48, width - PILL_INSET * 2),
+      left: (index: number) => TAB_PAD + index * width + PILL_INSET,
+      indexAt: (x: number) => clamp(Math.floor((x - TAB_PAD) / width), 0, TABS.length - 1),
+    };
+  };
+
+  const snapTo = (index: number) => {
+    const next = TABS[index]!;
+    const m = metrics();
+    previewRef.current = index;
+    setPreview(index);
+    Animated.spring(pillX, { toValue: m.left(index), useNativeDriver: true, friction: 7, tension: 140 }).start();
+    Animated.spring(pillScaleX, { toValue: 1, useNativeDriver: true, friction: 6, tension: 160 }).start();
+    Animated.spring(pillScaleY, { toValue: 1, useNativeDriver: true, friction: 6, tension: 160 }).start();
+    if (next.id !== tabRef.current) {
+      Keyboard.dismiss();
+      onChangeRef.current(next.id);
+    }
+  };
+  const snapRef = useRef(snapTo);
+  snapRef.current = snapTo;
+
+  const localX = (pageX: number) => pageX - barPageX.current;
+  const measureBar = () => { rowRef.current?.measureInWindow(x => { barPageX.current = x; }); };
+
+  useEffect(() => {
+    if (dragging.current) return;
+    const index = tabIndexOf(tab);
+    previewRef.current = index;
+    setPreview(index);
+    Animated.spring(pillX, { toValue: pillLeftFor(index), useNativeDriver: true, friction: 7, tension: 140 }).start();
+  }, [pillX, tab, barWidth]);
+
+  const pan = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > DRAG_START && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onMoveShouldSetPanResponderCapture: (_, gesture) => Math.abs(gesture.dx) > DRAG_START && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: (_, gesture) => {
+      dragging.current = true;
+      measureBar();
+      Animated.spring(pillScaleX, { toValue: 1.08, useNativeDriver: true, friction: 6, tension: 180 }).start();
+      Animated.spring(pillScaleY, { toValue: 0.92, useNativeDriver: true, friction: 6, tension: 180 }).start();
+      const m = metrics();
+      const x = localX(gesture.x0);
+      pillX.setValue(clamp(x - m.pillWidth / 2, m.left(0), m.left(TABS.length - 1)));
+    },
+    onPanResponderMove: (_, gesture) => {
+      const m = metrics();
+      const x = localX(gesture.moveX);
+      pillX.setValue(clamp(x - m.pillWidth / 2, m.left(0), m.left(TABS.length - 1)));
+      pillScaleX.setValue(clamp(1.08 + Math.min(0.08, Math.abs(gesture.vx) * 0.04), 1.08, 1.16));
+      const index = m.indexAt(x);
+      if (index !== previewRef.current) {
+        previewRef.current = index;
+        setPreview(index);
+        tapHaptic();
+      }
+    },
+    onPanResponderRelease: (_, gesture) => {
+      dragging.current = false;
+      const current = tabIndexOf(tabRef.current);
+      const flicked = Math.abs(gesture.vx) > FLICK_VX && Math.abs(gesture.dx) > 12;
+      const next = flicked
+        ? clamp(current + (gesture.dx >= 0 || gesture.vx > 0 ? 1 : -1), 0, TABS.length - 1)
+        : metrics().indexAt(localX(gesture.moveX));
+      if (next !== current) tapHaptic();
+      snapRef.current(next);
+    },
+    onPanResponderTerminate: () => {
+      dragging.current = false;
+      snapRef.current(tabIndexOf(tabRef.current));
+    },
+  }), [pillScaleX, pillScaleY, pillX]);
+
   return (
     <View pointerEvents="box-none" style={[styles.tabWrap, { bottom }]}>
       <GlassSurface radius={TAB_BAR_HEIGHT / 2} style={styles.tabBar}>
-        {TABS.map(t => {
-          const active = t.id === tab;
-          const color = active ? '#FFFFFF' : '#8E8E93';
-          return (
-            <Pressable
-              key={t.id}
-              onPress={() => { Keyboard.dismiss(); onChange(t.id); }}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={t.label}
-              style={styles.tabItem}
-            >
-              {active ? <View pointerEvents="none" style={styles.tabActivePill} /> : null}
-              <SymbolView name={(active ? t.activeIcon : t.icon) as any} size={22} tintColor={color} />
-              <Text style={[styles.tabLabel, { color, fontWeight: active ? '600' : '500' }]}>{t.label}</Text>
-            </Pressable>
-          );
-        })}
+        <View
+          ref={node => { rowRef.current = node as unknown as Measurable | null; }}
+          style={styles.tabRow}
+          onLayout={event => {
+            const width = Math.round(event.nativeEvent.layout.width);
+            if (width > 0 && width !== barWidthRef.current) setBarWidth(width);
+            measureBar();
+          }}
+          {...pan.panHandlers}
+        >
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.tabActivePill,
+              { width: pillWidth, transform: [{ translateX: pillX }, { scaleX: pillScaleX }, { scaleY: pillScaleY }] },
+            ]}
+          />
+          {TABS.map((item, index) => {
+            const active = index === preview;
+            const color = active ? '#FFFFFF' : '#8E8E93';
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => { tapHaptic(); snapTo(index); }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: item.id === tab }}
+                accessibilityLabel={item.label}
+                style={[styles.tabItem, { width: tabWidth }]}
+              >
+                <SymbolView name={(active ? item.activeIcon : item.icon) as any} size={22} tintColor={color} />
+                <Text style={[styles.tabLabel, { color, fontWeight: active ? '600' : '500' }]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </GlassSurface>
     </View>
   );
@@ -153,9 +279,9 @@ export function ViewScreen({ token, top, bottom, messages, generated, onOpenImag
   const nothing = !images.length && !pages.length && !files.length;
   return (
     <ScrollView style={styles.page} contentContainerStyle={{ paddingTop: top + 8, paddingBottom: bottom + 16, paddingHorizontal: 18 }}>
-      <Text style={styles.pageTitle}>View</Text>
+      <Text style={styles.pageTitle}>Build</Text>
       <Text style={styles.pageSub}>Pictures, pages and files from this chat.</Text>
-      {nothing ? <Text style={styles.empty}>Nothing to view yet. Ask Zen for a picture or a page, or use Generate.</Text> : null}
+      {nothing ? <Text style={styles.empty}>Nothing to build yet. Ask Zen for a picture or a page, or use Generate.</Text> : null}
       {images.length ? (
         <>
           <Text style={styles.section}>Pictures</Text>
@@ -195,10 +321,11 @@ export function ViewScreen({ token, top, bottom, messages, generated, onOpenImag
 }
 
 const styles = StyleSheet.create({
-  tabWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
-  tabBar: { flexDirection: 'row', height: TAB_BAR_HEIGHT, paddingHorizontal: 6, alignItems: 'center', backgroundColor: 'transparent' },
-  tabItem: { width: 92, height: TAB_BAR_HEIGHT - 10, alignItems: 'center', justifyContent: 'center', gap: 3 },
-  tabActivePill: { position: 'absolute', top: 0, bottom: 0, left: 4, right: 4, borderRadius: 26, backgroundColor: 'rgba(255,255,255,0.12)' },
+  tabWrap: { position: 'absolute', left: 16, right: 16 },
+  tabBar: { height: TAB_BAR_HEIGHT, backgroundColor: 'transparent', width: '100%' },
+  tabRow: { flexDirection: 'row', height: TAB_BAR_HEIGHT, paddingHorizontal: 6, alignItems: 'center' },
+  tabItem: { height: TAB_BAR_HEIGHT - 10, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  tabActivePill: { position: 'absolute', top: 5, bottom: 5, left: 0, borderRadius: 26, backgroundColor: 'rgba(255,255,255,0.12)' },
   tabLabel: { fontSize: 11, letterSpacing: -0.1 },
   page: { flex: 1 },
   pageTitle: { color: '#F4F4F5', fontSize: 32, fontWeight: '700', letterSpacing: -0.5 },

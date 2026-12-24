@@ -17,6 +17,7 @@ import { answerWithSearch, lastUserQuestion } from './search.js';
 import { ChatStore, ChatStoreError, isChatId } from './chats.js';
 import { MemoryStore, MemoryError } from './memorystore.js';
 import { memoryFromCorrection, memoryFromFeedback, memoryGuidance, memoryLine } from './memory.js';
+import { ADMIN_REQUIRED, AdminCommandService, parseAdminCommand } from './adminCommands.js';
 
 export type BuildOptions = {
   env: Env;
@@ -39,6 +40,10 @@ export type BuildOptions = {
   geminiFetch?: typeof fetch;
   /** Google ID token check. Tests pass a fake; production verifies against Google. */
   verifyGoogle?: (idToken: string, clientIds: string[]) => Promise<GoogleIdentity>;
+  /** Supabase REST and Auth Admin calls for Genex admin chat commands. */
+  adminFetch?: typeof fetch;
+  /** Shared admin command service. Tests may pass one with a fake clock. */
+  adminCommands?: AdminCommandService;
 };
 
 type PublicUser = {
@@ -114,6 +119,12 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   const memory = options.memory ?? new MemoryStore(
     env.supabaseUrl && env.supabaseServiceRoleKey ? { url: env.supabaseUrl, serviceRoleKey: env.supabaseServiceRoleKey } : null,
     (message: string) => log.warn(message),
+  );
+  const adminCommands = options.adminCommands ?? new AdminCommandService(
+    env,
+    { warn: (message: string) => log.warn(message) },
+    options.adminFetch ?? fetch,
+    options.now ?? (() => Date.now()),
   );
   const codes = options.codes ?? new PhoneCodeService({
     mode: env.telegramMode,
@@ -215,7 +226,20 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     }
   };
 
+  const actorOf = (user: UserRecord, email?: string) => ({
+    id: user.id,
+    email: user.email || email,
+    name: user.name,
+  });
+
+  const assertNotBlocked = async (user: UserRecord, email?: string) => {
+    if (await adminCommands.isBlocked(actorOf(user, email))) {
+      throw new ApiError(403, 'account_blocked', 'Account is blocked');
+    }
+  };
+
   const withSession = async (reply: FastifyReply, user: UserRecord, provider: 'phone' | 'google') => {
+    await assertNotBlocked(user);
     const { token, expiresAt } = await signSession(env, user);
     return reply.send({ token, tokenType: 'Bearer', expiresAt, user: publicUser(user, provider) });
   };
@@ -420,6 +444,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     const claims = await bearer(request);
     const healed = await restoreUser(claims);
     const user = healed;
+    await assertNotBlocked(user, claims.email);
     const provider = claims.providers?.includes('google') ? 'google' : 'phone';
     await syncUserRecord(user, provider);
     return reply.send({ user: publicUser(user, provider) });
@@ -429,6 +454,7 @@ export function buildApp(options: BuildOptions): FastifyInstance {
   app.patch('/auth/me', { bodyLimit: 3 * 1024 * 1024 }, async (request, reply) => {
     const claims = await bearer(request);
     const user = await restoreUser(claims);
+    await assertNotBlocked(user, claims.email);
     request.log.info({ event: 'chat_user', id: user.id, providers: user.providers });
     const body = objectBody(request);
     const patch: Partial<UserRecord> = {};
@@ -488,7 +514,9 @@ export function buildApp(options: BuildOptions): FastifyInstance {
     }
     const user = await restoreUser(claims);
     request.log.info({ event: 'chat_user', id: user.id, providers: user.providers });
-    if (!env.geminiApiKey) return reply.status(503).send({ error: 'Chat is not configured yet.' });
+    if (await adminCommands.isBlocked(actorOf(user, claims.email))) {
+      return reply.status(403).send({ error: 'Account is blocked' });
+    }
 
     const body = request.body;
     if (!body || typeof body !== 'object') return reply.status(400).send({ error: 'Send a JSON object.' });
@@ -507,6 +535,81 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       // The users row must exist before a chat can point at it.
       await syncUserRecord(user, claims.providers?.includes('google') ? 'google' : 'phone');
     }
+
+    const parsedAdmin = parseAdminCommand(userText);
+    const actor = actorOf(user, claims.email);
+    let handleAdmin = parsedAdmin.explicit;
+    if (!handleAdmin && parsedAdmin.command) {
+      handleAdmin = (await adminCommands.lookupAccess(actor)).admin;
+    }
+    if (handleAdmin) {
+      reply.hijack();
+      const raw = reply.raw;
+      const origin = request.headers.origin;
+      raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+        ...(origin && env.corsOrigins.includes(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {}),
+      });
+      const write = (chunk: string) => {
+        if (raw.destroyed || raw.writableEnded) return;
+        try { raw.write(chunk); } catch { /* the app left; the answer is saved */ }
+      };
+      let answer = '';
+      const send = (event: Record<string, unknown>) => {
+        if (event.type === 'text-delta' && typeof event.delta === 'string') answer += event.delta;
+        write(`data: ${JSON.stringify(event)}\n\n`);
+      };
+      const finish = () => {
+        write('data: [DONE]\n\n');
+        try { if (!raw.destroyed && !raw.writableEnded) raw.end(); } catch { /* the app left; the answer is saved */ }
+      };
+      const userSave: Promise<boolean> = chatId && chats.configured && userText.trim()
+        ? chats.appendMessage(user.id, chatId, { id: userMessageId, role: 'user', content: userText, meta: { mode } }).then(() => true, err => {
+          log.warn(`Chat user message save failed: ${err instanceof Error ? err.message : String(err)}`);
+          return false;
+        })
+        : Promise.resolve(false);
+      try {
+        let text = ADMIN_REQUIRED;
+        if (parsedAdmin.explicit && !(await adminCommands.lookupAccess(actor)).admin) {
+          text = ADMIN_REQUIRED;
+        } else if (parsedAdmin.command) {
+          text = await adminCommands.run(actor, parsedAdmin.command);
+        } else {
+          text = ADMIN_REQUIRED;
+        }
+        send({ type: 'text-delta', delta: text });
+      } catch (err) {
+        log.warn(`Admin chat command failed: ${err instanceof Error ? err.message : String(err)}`);
+        send({ type: 'text-delta', delta: 'Zen could not run that admin command. Please try again.' });
+      }
+      if (chatId) {
+        let saved = false;
+        try {
+          const userSaved = await userSave;
+          let assistantSaved = false;
+          if (userSaved && answer.trim()) {
+            try {
+              await chats.appendMessage(user.id, chatId, { id: assistantMessageId, role: 'assistant', content: answer.trim(), meta: { admin: true } });
+              assistantSaved = true;
+            } catch (err) {
+              log.warn(`Chat answer save failed: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          }
+          saved = userSaved && assistantSaved;
+        } catch (err) {
+          log.warn(`Chat save failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        if (!raw.writableEnded) send({ type: 'saved', chatId, saved });
+      }
+      if (!raw.writableEnded) finish();
+      return;
+    }
+
+    if (!env.geminiApiKey) return reply.status(503).send({ error: 'Chat is not configured yet.' });
 
     // From here we own the socket: headers first, then one event per delta.
     reply.hijack();

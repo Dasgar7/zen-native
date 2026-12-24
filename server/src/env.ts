@@ -26,6 +26,8 @@ export type Env = {
   corsOrigins: string[];
   /** Google AI Studio key for chat. Empty means /api/chat answers "not configured". */
   geminiApiKey: string;
+  /** Optional bootstrap admins, matched case-insensitively against the signed-in email. */
+  genexAdminEmails: string[];
 };
 
 export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Partial<Env> = {}): Env {
@@ -80,6 +82,7 @@ export function readEnv(source: NodeJS.ProcessEnv = process.env, overrides: Part
     supabaseJwtSecret: read('SUPABASE_JWT_SECRET') || undefined,
     corsOrigins: readList('CORS_ORIGINS'),
     geminiApiKey: read('GEMINI_API_KEY'),
+    genexAdminEmails: readList('GENEX_ADMIN_EMAILS').map(email => email.toLowerCase()),
   };
   return { ...env, ...overrides };
 }

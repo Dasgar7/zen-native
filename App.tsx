@@ -23,6 +23,7 @@ import { ArtifactCard } from './src/ArtifactCard';
 import { flushOutbox, messageFromStored, mutateCache, queueMessageInCache, remapChatInCache, storedFromMessage, titleFromText, type Chat, type StoredMessage } from './src/chats';
 import { SourceLogo, SourceSheetRow, SourcesPill, openSource } from './src/SearchSources';
 import { BareButton, GlassBackdrop, RoundButton, SendButton } from './src/BarButtons';
+import { MessageMenu, SelectTextSheet, type MessageMenuAction, type MessageMenuAnchor } from './src/MessageMenu';
 import { HtmlCard, HtmlViewer, type HtmlFile } from './src/HtmlCard';
 import { ThoughtCard } from './src/ThoughtCard';
 import { cacheAvatar, loadAvatar } from './src/avatar';
@@ -282,7 +283,11 @@ function ZenApp({ session }: { session: Session }) {
   const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
+  const [menuFor, setMenuFor] = useState<ChatMessage | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MessageMenuAnchor | null>(null);
+  const [selectText, setSelectText] = useState<string | null>(null);
   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
   // The bar stays tall while it has text, even with the keyboard down.
   const draftHasText = useRef(false);
   draftHasText.current = draft.trim().length > 0;
@@ -359,10 +364,10 @@ function ZenApp({ session }: { session: Session }) {
     const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
     return room >= 102 ? 102 : 90;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
-  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [54, grownBar], extrapolate: 'clamp' });
+  const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
   // Closed pill is a capsule; the tall bar keeps a slightly tighter 28 pt radius.
   const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 28], extrapolate: 'clamp' });
-  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 54], extrapolate: 'clamp' });
+  const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
 
   // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
   const [focused, setFocused] = useState(false);
@@ -385,7 +390,7 @@ function ZenApp({ session }: { session: Session }) {
   }, [tall, winterFade]);
   // When the bar is open the "+" leaves the text line, so the text starts at the
   // left edge of the bar (20 pt), in line with the "+" below it.
-  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' });
+  const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' });
 
   /** The chat list: the phone copy first (works offline), then the account's list from the server. */
   const loadThreads = useCallback(async () => {
@@ -804,7 +809,7 @@ function ZenApp({ session }: { session: Session }) {
     const assistantId = newId();
     // A retry keeps the user turn that is already on screen, and drops the
     // failed answer, so the list never shows the same question twice.
-    const cleaned = messages.filter(m => !(m.role === 'assistant' && m.error));
+    const cleaned = messagesRef.current.filter(m => !(m.role === 'assistant' && m.error));
     const history = retry ? cleaned : [...cleaned, userMsg];
     const answerMsg: ChatMessage = { id: assistantId, role: 'assistant', text: '', sources: [], steps: [], thoughts: [], thoughtSeconds: undefined };
     setMessages([...history, answerMsg]);
@@ -1045,6 +1050,57 @@ function ZenApp({ session }: { session: Session }) {
   // The backdrop fades on the same value as the slide, so they move together.
   const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+  messagesRef.current = messages;
+
+  const openMessageMenu = (item: ChatMessage, pageX: number, pageY: number) => {
+    if (!item.text?.trim() || (busy && item.id === lastAssistant?.id)) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    setMenuAnchor({ x: Math.max(16, pageX - 24), y: Math.max(72, pageY - 18), width: 120, height: 36 });
+    setMenuFor(item);
+  };
+
+  const retryTurn = (item: ChatMessage) => {
+    if (busy) return;
+    const list = messagesRef.current;
+    const index = list.findIndex(message => message.id === item.id);
+    if (index < 0) return;
+    let userIndex = item.role === 'user' ? index : -1;
+    if (userIndex < 0) {
+      for (let i = index; i >= 0; i--) if (list[i]?.role === 'user') { userIndex = i; break; }
+    }
+    const user = userIndex >= 0 ? list[userIndex] : undefined;
+    if (!user?.text.trim()) return;
+    messagesRef.current = list.slice(0, userIndex);
+    setMessages(messagesRef.current);
+    void send(user.text);
+  };
+
+  const runMenuAction = (action: MessageMenuAction) => {
+    const item = menuFor;
+    setMenuFor(null);
+    if (!item) return;
+    if (action === 'copy') {
+      Clipboard.setStringAsync(item.text).catch(() => undefined);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      return;
+    }
+    if (action === 'send') {
+      Share.share({ message: item.text }).catch(() => undefined);
+      return;
+    }
+    if (action === 'select') {
+      setSelectText(item.text);
+      return;
+    }
+    if (action === 'edit' && item.role === 'user') {
+      setDraft(item.text);
+      setFocused(true);
+      grow(1);
+      setTimeout(() => inputRef.current?.focus(), 40);
+      return;
+    }
+    if (action === 'retry') retryTurn(item);
+  };
 
   /** The plus orb opens the menu: attach media or pick a creation mode. */
   const cycleMode = useCallback(() => {
@@ -1164,7 +1220,12 @@ function ZenApp({ session }: { session: Session }) {
     if (item.role === 'user') {
       return (
         <View style={styles.userRow}>
-          <View style={styles.userBubble}>
+          <Pressable
+            onLongPress={event => openMessageMenu(item, event.nativeEvent.pageX, event.nativeEvent.pageY)}
+            delayLongPress={350}
+            style={styles.userBubble}
+            accessibilityLabel="Message"
+          >
             {item.attachments && item.attachments.length ? (
               <View style={styles.attachPreviews}>
                 {item.attachments.map(a => (
@@ -1174,8 +1235,8 @@ function ZenApp({ session }: { session: Session }) {
                 ))}
               </View>
             ) : null}
-            {item.text ? <Text selectable style={styles.userText}>{item.text}</Text> : null}
-          </View>
+            {item.text ? <Text style={styles.userText}>{item.text}</Text> : null}
+          </Pressable>
         </View>
       );
     }
@@ -1210,7 +1271,12 @@ function ZenApp({ session }: { session: Session }) {
         {item.searchNote && streaming && !hasProcess ? (
           <Text style={styles.searchNote} numberOfLines={2}>{item.searchNote}</Text>
         ) : null}
-        <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
+        <Pressable
+          onLongPress={event => openMessageMenu(item, event.nativeEvent.pageX, event.nativeEvent.pageY)}
+          delayLongPress={350}
+        >
+          <Markdown text={item.html ? withoutHtmlBlock(item.text, item.html.content) : item.text} color="#F4F4F5" />
+        </Pressable>
         {item.html ? (
           <HtmlCard file={item.html} token={session.token} onEdit={content => setMessages(list => list.map(m => (m.id === item.id && m.html ? { ...m, html: { ...m.html, content } } : m)))} onOpen={() => { tap(); setViewing({ id: item.id, file: item.html! }); }} />
         ) : null}
@@ -1447,6 +1513,7 @@ function ZenApp({ session }: { session: Session }) {
                       style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
                     >
                       {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
+                      {/* Soft interactive press stays on the glass bar; child buttons keep their own hits. */}
                       <GlassBackdrop radius={27} light={c.bar === '#FFFFFF'} interactive />
                       {/* The tall state only: aurora rim, ice facets, frost, snow. */}
                       {winterMounted ? (
@@ -1463,8 +1530,8 @@ function ZenApp({ session }: { session: Session }) {
                       ) : null}
                       <View style={styles.barRow}>
                         <Animated.View style={{ width: plusWidth, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-                          <RoundButton size={36} label="Open plus menu" onPress={cycleMode} light={c.bar === '#FFFFFF'}>
-                            <PlusGlyph size={18} />
+                          <RoundButton size={42} label="Open plus menu" onPress={cycleMode} light={c.bar === '#FFFFFF'}>
+                            <PlusGlyph size={22} />
                           </RoundButton>
                         </Animated.View>
                         <TextInput
@@ -1489,8 +1556,8 @@ function ZenApp({ session }: { session: Session }) {
                           accessibilityLabel="Message Zen"
                           testID="message-input"
                         />
-                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [40, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end' }} pointerEvents="box-none">
-                          <SendButton size={36} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
+                        <Animated.View style={{ width: expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' }), overflow: 'hidden', alignItems: 'flex-end' }} pointerEvents="box-none">
+                          <SendButton size={42} hasText={!!draft.trim()} busy={busy} onPress={() => { if (draft.trim()) send(); else openVoice(); }} onStop={stopStream} />
                         </Animated.View>
                       </View>
                       <Animated.View style={[styles.barRow, styles.barSecond, { height: secondRowHeight }]} pointerEvents="box-none">
@@ -1590,6 +1657,14 @@ function ZenApp({ session }: { session: Session }) {
           <VoiceMode token={session.token} onAsk={askVoice} onClose={() => setVoiceOpen(false)} />
         </View>
       ) : null}
+      <MessageMenu
+        visible={!!menuFor}
+        anchor={menuAnchor}
+        isUser={menuFor?.role === 'user'}
+        onClose={() => setMenuFor(null)}
+        onAction={runMenuAction}
+      />
+      {selectText ? <SelectTextSheet text={selectText} onClose={() => setSelectText(null)} /> : null}
       {onboard === 'show' ? <Onboarding onDone={finishOnboarding} /> : null}
     </View>
   );
@@ -1647,13 +1722,13 @@ const styles = StyleSheet.create({
   upgradeText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
   scrollDownWrap: { position: 'absolute', bottom: 10, left: 0, right: 0, alignItems: 'center' },
 
-  composerWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
+  composerWrap: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8 },
   modePill: { alignSelf: 'center', marginBottom: 6, paddingHorizontal: 12, height: 26, borderRadius: 13, backgroundColor: 'rgba(28,28,30,0.72)', alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
   modeText: { color: '#A1A1AA', fontSize: 12, fontWeight: '600' },
   barShadow: { borderRadius: 27, shadowColor: '#000000', shadowOpacity: 0.28, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
   bar: { backgroundColor: 'transparent', paddingHorizontal: 8, paddingTop: 5, paddingBottom: 5 },
   barGlass: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.14)' },
-  barRow: { flexDirection: 'row', alignItems: 'center', height: 44 },
+  barRow: { flexDirection: 'row', alignItems: 'center', height: 48 },
   barSecond: { overflow: 'hidden', gap: 4 },
   input: { flex: 1, color: '#F4F4F5', fontSize: 17, lineHeight: 22, maxHeight: 120, minHeight: 26, paddingLeft: 8, paddingRight: 10, paddingTop: 0, paddingBottom: 0 },
 
