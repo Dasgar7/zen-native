@@ -830,11 +830,19 @@ function ZenApp({ session }: { session: Session }) {
       const snapshot = assistant;
       setMessages(list => list.map(m => (m.id === assistantId ? snapshot : m)));
     };
-    let pending = '';
     let answer = '';
+    let shown = 0;
     let savedOnServer: boolean | undefined;
-    const flush = () => { if (pending) { const chunk = pending; pending = ''; patch(m => ({ ...m, text: m.text + chunk })); } };
-    const timer = setInterval(flush, 60);
+    // Smooth typewriter: show the answer letter by letter every frame instead of
+    // dropping whole server chunks at once.
+    const flush = () => { if (shown < answer.length) { shown = answer.length; patch(m => ({ ...m, text: answer })); } };
+    const timer = setInterval(() => {
+      if (shown >= answer.length) return;
+      const backlog = answer.length - shown;
+      const step = backlog > 48 ? Math.ceil(backlog * 0.2) : (backlog > 16 ? 3 : (backlog > 4 ? 2 : 1));
+      shown = Math.min(answer.length, shown + step);
+      patch(m => ({ ...m, text: answer.slice(0, shown) }));
+    }, 16);
     const controller = new AbortController();
     abortRef.current = controller;
     let failed = false;
@@ -853,7 +861,7 @@ function ZenApp({ session }: { session: Session }) {
             seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
             patch(m => ({ ...m, thoughtSeconds: seconds }));
           }
-          answer += d; pending += d; setStatus('');
+          answer += d; setStatus('');
         },
         onSource: src => patch(m => m.sources.some(x => x.url === src.url) ? m : { ...m, sources: [...m.sources, src] }),
         onStatus: text => { setStatus(text); patch(m => ({ ...m, searchNote: text })); },
