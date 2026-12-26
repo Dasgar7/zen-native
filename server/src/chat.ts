@@ -5,6 +5,8 @@
  * If SMITH_URL is set, GNX Smith (our own llama.cpp server) answers instead.
  */
 
+import { cleanPhotoText, isSolveRequest, looksLikeSchoolwork, readPhotoText } from './ocr.js';
+
 export type ChatMode = 'instant' | 'think' | 'build';
 
 /** One part of a user message: text, an image (base64) or a file's text. */
@@ -44,6 +46,7 @@ export function systemPrompt(name?: string): string {
     'Never say you cannot do something. If Dasgar asks for code, a game, a prompt, a userscript, a file, a video or an edit, do it or give the closest complete working result now.',
     'Dasgar often writes short slang and texting forms (wsp = what\'s up, wsg = what\'s good, wbu = what about you, hru = how are you, wyd = what are you doing, idk = I don\'t know, ngl, fr, tbh, lol, brb, omg, ty, thx, pls, u, ur, rn, sup). Treat them as normal words. Answer naturally and in a friendly way, and never call such a message incomplete or ask him to rephrase. For a greeting like hi, yo or wsp, reply in one short casual line like a friend and ask what is going on.',
     'When a photo is attached, read the text given from the photo and answer the exercise or question in it directly. If the photo asks to mark wrong or correct sentences, list each sentence and say which is correct or wrong. Never write games or unrelated text for a photo of schoolwork. Never repeat prompts.',
+    'For a photo of schoolwork, a math problem or any Solve photo, read the exercise, work it out step by step, show the steps, and give the final answer for every part. Never reply with "idk" or ask what is going on for a photo.',
     'Write in the language Dasgar writes in.',
     'Give steps only when the task needs steps.',
   ].join(' ');
@@ -119,37 +122,39 @@ export function buildContents(messages: ChatMessageInput[]): GeminiContent[] {
 
 /** Reads the text in a photo with the free OCR.space service. Empty string when it fails. */
 export async function ocrImage(mimeType: string, data: string, doFetch: typeof fetch = fetch): Promise<string> {
-  try {
-    const mime = /^image\/[a-z0-9.+-]+$/i.test(mimeType) ? mimeType : 'image/jpeg';
-    const body = new URLSearchParams({
-      base64Image: `data:${mime};base64,${data}`,
-      language: 'eng',
-      isOverlayRequired: 'false',
-      scale: 'true',
-      OCREngine: '2',
-    });
-    const res = await doFetch('https://api.ocr.space/parse/image', {
-      method: 'POST',
-      headers: {
-        apikey: (process.env.OCR_SPACE_KEY || 'helloworld').trim(),
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: body.toString(),
-    });
-    if (!res.ok) return '';
-    const json = await res.json() as any;
-    const text = Array.isArray(json?.ParsedResults)
-      ? json.ParsedResults.map((r: any) => String(r?.ParsedText || '')).join('\n').trim()
-      : '';
-    return text.slice(0, 6000);
-  } catch {
-    return '';
-  }
+  return readPhotoText(mimeType, data, doFetch);
+}
+
+/** The user turn content when only an unreadable photo was sent. */
+export const UNREADABLE_PHOTO_MARKER = '[UNREADABLE_PHOTO]';
+/** The short clean reply for a photo with no readable text. */
+export const PHOTO_UNREADABLE_REPLY = "I couldn't read the text in that photo clearly. Please type the problem or send a closer, sharper photo.";
+
+/** Auto text the app puts on a photo with no typed message. */
+const GENERIC_PHOTO_PROMPT = /^(look at this|solve|solve this|solve this for me|use this file|build something from this|what is this)[.!?]?$/i;
+
+/** A plain photo message: read the text and answer the request in it. */
+const normalPhotoMessage = (text: string) =>
+  `[A photo was attached. Text read from the photo:\n${text}\nAnswer Dasgar's request about this photo.]`;
+
+/** A schoolwork or Solve photo: read the exercise, show the steps, give the answer. */
+function solvePhotoMessage(text: string, extra?: string): string {
+  return [
+    '[A photo of schoolwork or a math problem was attached. Dasgar wants you to solve it.',
+    'Text read from the photo:',
+    text,
+    'Task: Read the exercise carefully. Work it out step by step. If there are several equations or questions, solve each one separately.',
+    'Show the steps clearly, and give the final answer for every part. Check each answer before you finish.',
+    'Start with the solution. Do not greet, do not say "idk", and do not ask what is going on.',
+    ...(extra ? [`Dasgar also wrote: ${extra}`] : []),
+    ']',
+  ].join('\n');
 }
 
 /**
  * Messages for GNX Smith. Photos are read with OCR first, so Smith gets the
- * words in the picture instead of a bare "[image]" placeholder.
+ * words in the picture instead of a bare "[image]" placeholder. Schoolwork and
+ * Solve photos get a clear solving task.
  */
 export async function buildSmithMessages(
   systemInstruction: string,
@@ -159,15 +164,51 @@ export async function buildSmithMessages(
   const messages: Array<{ role: string; content: string }> = [{ role: 'system', content: systemInstruction }];
   for (const turn of contents) {
     const pieces: string[] = [];
-    for (const part of turn.parts) {
+    const photos: Array<{ mime: string; data: string; solve: boolean }> = [];
+    const texts: string[] = [];
+    for (let i = 0; i < turn.parts.length; i++) {
+      const part = turn.parts[i]!;
       if ('text' in part) {
-        if (part.text.trim()) pieces.push(part.text.trim());
+        const text = part.text.trim();
+        if (!text) continue;
+        // The photo label ("[Photo: name] [Solve]") carries the Solve hint.
+        if (/^\[(photo|video)\b/i.test(text)) {
+          if (photos.length && /\[solve\]/i.test(text)) photos[photos.length - 1]!.solve = true;
+          continue;
+        }
+        texts.push(text);
       } else {
-        const text = await ocrImage(part.inline_data.mime_type, part.inline_data.data, doFetch);
-        pieces.push(text
-          ? `[A photo was attached. Text read from the photo:\n${text}\nAnswer Dasgar's request about this photo.]`
-          : '[A photo was attached, but no text could be read from it. Tell Dasgar in one short line that the photo text was not clear and ask him to type it.]');
+        let solve = false;
+        const next = turn.parts[i + 1];
+        if (next && 'text' in next && /^\[(photo|video)\b/i.test(next.text.trim())) {
+          solve = /\[solve\]/i.test(next.text);
+          i++; // skip the label; it is not user text
+        }
+        photos.push({ mime: part.inline_data.mime_type, data: part.inline_data.data, solve });
       }
+    }
+    if (photos.length) {
+      const substantive = texts.filter(text => !GENERIC_PHOTO_PROMPT.test(text));
+      const wantsSolve = photos.some(photo => photo.solve) || texts.some(text => isSolveRequest(text));
+      for (const photo of photos) {
+        const raw = await ocrImage(photo.mime, photo.data, doFetch);
+        const text = cleanPhotoText(raw);
+        if (!text) continue;
+        const solve = wantsSolve || looksLikeSchoolwork(text);
+        if (solve) {
+          pieces.push(solvePhotoMessage(text, substantive.join('\n\n') || undefined));
+        } else {
+          pieces.push(normalPhotoMessage(text));
+          if (substantive.length) pieces.push(substantive.join('\n\n'));
+        }
+      }
+      if (!pieces.length) {
+        pieces.push(substantive.length
+          ? `${substantive.join('\n\n')}\n\n[A photo was attached, but no text could be read from it. Tell Dasgar in one short line that the photo text was not clear and ask him to type it.]`
+          : UNREADABLE_PHOTO_MARKER);
+      }
+    } else {
+      for (const text of texts) pieces.push(text);
     }
     const content = pieces.join('\n\n').trim();
     if (!content) continue;
@@ -354,12 +395,19 @@ async function streamSmith(options: {
   maxTokens?: number;
 }): Promise<{ truncated: boolean }> {
   let messages = await buildSmithMessages(options.systemInstruction, options.contents, options.doFetch);
+  const lastUser = [...messages].reverse().find(message => message.role === 'user');
+  if (lastUser?.content === UNREADABLE_PHOTO_MARKER) {
+    options.onDelta(PHOTO_UNREADABLE_REPLY);
+    return { truncated: false };
+  }
+  // Solve photos need steady math, not creative writing.
+  const temperature = /wants you to solve it/.test(lastUser?.content ?? '') ? 0.2 : 0.7;
   const maxTokens = options.maxTokens || 4096;
   // A long answer (a full game or page) can hit the token limit. Ask Smith to
   // go on from the last word until the answer is whole, up to 5 parts.
   for (let part = 0; part < 5; part++) {
     // The free server sleeps when it is idle. A 502 or 503 is it waking up, so wait and ask again.
-    const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: maxTokens });
+    const body = JSON.stringify({ messages, stream: true, temperature, max_tokens: maxTokens });
     let res = await options.doFetch(`${options.base}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

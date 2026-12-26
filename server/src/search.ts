@@ -4,7 +4,7 @@
  * the best pages read for real text, then the answer from that text.
  * The chat route calls answerWithSearch from here.
  */
-import { CONTINUE_INSTRUCTION, buildSmithMessages, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
+import { CONTINUE_INSTRUCTION, PHOTO_UNREADABLE_REPLY, UNREADABLE_PHOTO_MARKER, buildSmithMessages, streamGemini, systemPrompt, type ChatMessageInput, type ChatMode, type GeminiContent } from './chat.js';
 import { buildArtifacts } from './artifacts.js';
 
 // ---- Live search: GNX Search 1.0, with free fallbacks ----------------------
@@ -766,13 +766,20 @@ async function streamSmithAnswer(
   maxTokens = 4096,
 ): Promise<{ text: string; truncated: boolean }> {
   let messages = await buildSmithMessages(systemInstruction, contents, doFetch);
+  const lastMessage = [...messages].reverse().find(message => message.role === 'user');
+  if (lastMessage?.content === UNREADABLE_PHOTO_MARKER) {
+    onDelta(PHOTO_UNREADABLE_REPLY);
+    return { text: PHOTO_UNREADABLE_REPLY, truncated: false };
+  }
+  // Solve photos need steady math, not creative writing.
+  const temperature = /wants you to solve it/.test(lastMessage?.content ?? '') ? 0.2 : 0.7;
   const lastUser = [...contents].reverse().find(turn => turn.role === 'user');
   const askedIdentity = identityQuestion(lastUser ? lastUser.parts.map(part => ('text' in part ? part.text : '')).join(' ') : '');
   let whole = '';
   // A long answer (a full game or page) can hit the token limit. Ask Smith to
   // go on from the last word until the answer is whole, up to 5 parts.
   for (let part = 0; part < 5; part++) {
-    const body = JSON.stringify({ messages, stream: true, temperature: 0.7, max_tokens: maxTokens });
+    const body = JSON.stringify({ messages, stream: true, temperature, max_tokens: maxTokens });
     let lastError: unknown;
     let finish = '';
     let piece = '';
