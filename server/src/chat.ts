@@ -214,6 +214,14 @@ export async function buildSmithMessages(
     if (!content) continue;
     messages.push({ role: turn.role === 'model' ? 'assistant' : 'user', content });
   }
+  // Keep the request inside GNX Smith's context window: drop the oldest turns first.
+  const budgetChars = 12000;
+  const total = () => messages.reduce((n, m) => n + m.content.length, 0);
+  while (messages.length > 2 && total() > budgetChars) messages.splice(1, 1);
+  if (total() > budgetChars) {
+    const last = messages[messages.length - 1];
+    if (last) last.content = last.content.slice(Math.max(0, last.content.length - budgetChars));
+  }
   return messages;
 }
 
