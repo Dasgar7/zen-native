@@ -1,4 +1,13 @@
 appId: ai.zen.app
 ---
+- tapOn:
+    text: "Dismiss chat menu"
+    optional: true
+- tapOn:
+    text: "Chat options"
+    optional: true
+- extendedWaitUntil:
+    visible: "Search conversation"
+    timeout: 8000
 - tapOn: "Search conversation"
 - waitForAnimationToEnd

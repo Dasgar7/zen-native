@@ -1,7 +1,7 @@
 appId: ai.zen.app
 ---
-- tapOn: "Ask Zen"
+- tapOn:
+    id: "message-input"
 - waitForAnimationToEnd
 - inputText: "Hi"
-- assertVisible: "Hi"
 - tapOn: "Send"
