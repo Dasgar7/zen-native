@@ -1,9 +1,23 @@
 appId: ai.zen.app
 ---
+- hideKeyboard
+- waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "Chat options"
-    timeout: 15000
+    timeout: 20000
 - tapOn: "Chat options"
 - extendedWaitUntil:
     visible: "Pin"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Rename"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Share conversation"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Search conversation"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Delete"
     timeout: 5000

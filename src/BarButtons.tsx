@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { GlassFill, tapHaptic } from './NativeGlass';
 
@@ -90,7 +90,8 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
-  const activeSend = hasText && !busy;
+  // Tall bar always shows the white circle: black arrow with no text, green send with text.
+  const activeSend = (hasText || !!tall) && !busy;
   const off = !!tall && !hasText && !busy;
   const voice = !busy && !hasText && !tall;
   const active = useRef(new Animated.Value(activeSend ? 1 : 0)).current;
@@ -139,12 +140,20 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
               },
             ]}
           />
-          <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
-            <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
-          </Animated.View>
-          <Animated.View pointerEvents="none" style={{ opacity: active }}>
-            <SendArrow size={Math.round(size * 0.5)} color="#111114" />
-          </Animated.View>
+          {tall ? (
+            <View pointerEvents="none" style={{ position: 'absolute' }}>
+              <SendArrow size={Math.round(size * 0.5)} color={hasText ? SEND_GREEN : '#111114'} />
+            </View>
+          ) : (
+            <>
+              <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
+                <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
+              </Animated.View>
+              <Animated.View pointerEvents="none" style={{ opacity: active }}>
+                <SendArrow size={Math.round(size * 0.5)} color="#111114" />
+              </Animated.View>
+            </>
+          )}
         </>
       )}
     </Pressable>

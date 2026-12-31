@@ -9,7 +9,7 @@ export type ChatMenuAction = 'pin' | 'rename' | 'share' | 'search' | 'delete';
 const ITEMS: { id: ChatMenuAction; label: string; icon: string; glyph: string; destructive?: boolean }[] = [
   { id: 'pin', label: 'Pin', icon: 'pin', glyph: '📌' },
   { id: 'rename', label: 'Rename', icon: 'pencil', glyph: '✎' },
-  { id: 'share', label: 'Share', icon: 'square.and.arrow.up', glyph: '⇪' },
+  { id: 'share', label: 'Share conversation', icon: 'square.and.arrow.up', glyph: '⇪' },
   { id: 'search', label: 'Search conversation', icon: 'magnifyingglass', glyph: '⌕' },
   { id: 'delete', label: 'Delete', icon: 'trash', glyph: '🗑', destructive: true },
 ];

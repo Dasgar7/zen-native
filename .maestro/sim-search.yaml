@@ -1,13 +1,20 @@
 appId: ai.zen.app
 ---
-- tapOn:
-    text: "Dismiss chat menu"
-    optional: true
-- tapOn:
-    text: "Chat options"
-    optional: true
-- extendedWaitUntil:
-    visible: "Search conversation"
-    timeout: 8000
+- runFlow:
+    when:
+      notVisible: "Search conversation"
+    commands:
+      - hideKeyboard
+      - waitForAnimationToEnd
+      - extendedWaitUntil:
+          visible: "Chat options"
+          timeout: 20000
+      - tapOn: "Chat options"
+      - extendedWaitUntil:
+          visible: "Search conversation"
+          timeout: 10000
 - tapOn: "Search conversation"
 - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Close search"
+    timeout: 8000

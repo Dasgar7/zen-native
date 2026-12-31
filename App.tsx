@@ -15,7 +15,6 @@ import { GlassCircleButton, SymbolLabel, GhostLabel, type ChatMode } from './Nat
 import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
 import { GlassSurface } from './src/NativeGlass';
 import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
-import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
 import { PREVIEW_EMPTY, PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
 import { PlusSheet, type PlusAction } from './src/PlusSheet';
@@ -419,29 +418,13 @@ function ZenApp({ session }: { session: Session }) {
     return room >= 102 ? 102 : 90;
   }, [keyboardHeight, headerHeight, screenH, insets.top]);
   const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
-  // Closed pill is a capsule; the tall bar keeps a slightly tighter 28 pt radius.
-  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 28], extrapolate: 'clamp' });
+  // Closed pill is a capsule; the tall bar keeps the same 27 pt rounded shape.
+  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 27], extrapolate: 'clamp' });
   const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
 
-  // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
+  // ---- Tall bar: same dark glass as the closed bar, with a soft dark tint ----
   const [focused, setFocused] = useState(false);
-  const [winterMounted, setWinterMounted] = useState(false);
-  const winterFade = useRef(new Animated.Value(0)).current;
-  const [barWidth, setBarWidth] = useState(Math.round(screenW - 32));
-  const reduceMotion = useReduceMotion();
   const tall = focused || draft.trim().length > 0;
-  const winterSpin = useAuroraSpin(tall || winterMounted, reduceMotion);
-  useEffect(() => {
-    if (tall) setWinterMounted(true);
-    const anim = Animated.timing(winterFade, {
-      toValue: tall ? 0.4 : 0,
-      duration: tall ? 260 : 200,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    });
-    anim.start(({ finished }) => { if (finished && !tall) setWinterMounted(false); });
-    return () => anim.stop();
-  }, [tall, winterFade]);
   // When the bar is open the "+" leaves the text line, so the text starts at the
   // left edge of the bar (20 pt), in line with the "+" below it.
   const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' });
@@ -1660,28 +1643,13 @@ function ZenApp({ session }: { session: Session }) {
                     </View>
                   ) : null}
                   <View style={styles.barShadow}>
-                    <Animated.View
-                      onLayout={e => {
-                        const next = Math.round(e.nativeEvent.layout.width);
-                        if (next > 0 && next !== barWidth) setBarWidth(next);
-                      }}
-                      style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
-                    >
+                    <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
                       {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
                       {/* Soft interactive press stays on the glass bar; child buttons keep their own hits. */}
                       <GlassBackdrop radius={27} light={c.bar === '#FFFFFF'} interactive />
-                      {/* The tall state only: aurora rim, ice facets, frost, snow. */}
-                      {winterMounted ? (
-                        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade, borderRadius: 28, overflow: 'hidden' }]}>
-                          <WinterSurface
-                            width={barWidth}
-                            height={grownBar}
-                            radius={28}
-                            spin={winterSpin}
-                            reduce={reduceMotion}
-                            base="transparent"
-                          />
-                        </Animated.View>
+                      {/* The tall state only: a soft dark tint over the same dark frosted glass. */}
+                      {tall ? (
+                        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 27, backgroundColor: 'rgba(6,10,16,0.30)' }]} />
                       ) : null}
                       <View style={styles.barRow}>
                         <Animated.View style={{ width: plusWidth, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
