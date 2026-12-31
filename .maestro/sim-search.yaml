@@ -1,0 +1,5 @@
+appId: ai.zen.app
+---
+- tapOn: "Search conversation"
+- waitForAnimationToEnd
+- takeScreenshot: shots-sim/04-search

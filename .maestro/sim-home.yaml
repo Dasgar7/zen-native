@@ -1,0 +1,8 @@
+appId: ai.zen.app
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Open chats"
+    timeout: 30000
+- waitForAnimationToEnd

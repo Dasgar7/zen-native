@@ -1,0 +1,7 @@
+appId: ai.zen.app
+---
+- tapOn: "Chat options"
+- extendedWaitUntil:
+    visible: "Pin"
+    timeout: 5000
+- takeScreenshot: shots-sim/03-menu
