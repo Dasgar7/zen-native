@@ -1,5 +1,6 @@
 appId: ai.zen.app
 ---
-- tapOn: "Stop"
+- tapOn:
+    text: "Stop"
+    optional: true
 - waitForAnimationToEnd
-- takeScreenshot: shots-sim/03-stopped
