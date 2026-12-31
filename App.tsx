@@ -165,8 +165,55 @@ const PREVIEW_THREADS: Record<string, { question: string; answer: ChatMessage }>
   },
 };
 
+/** Easter Sunday (Western date) for a year, as month 3–4 and day. */
+function easterSunday(year: number): { month: number; day: number } {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return { month: Math.floor(n / 31), day: (n % 31) + 1 };
+}
+
+/** Day of the month for the nth weekday (0 = Sunday) of a month (0 = January). */
+function nthWeekday(year: number, month: number, weekday: number, n: number): number {
+  const first = new Date(year, month, 1).getDay();
+  return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
+}
+
+/** A holiday greeting for the date, or null on a normal day. */
+function holidayGreeting(now: Date): string | null {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const day = now.getDate();
+  if (month === 1 && day === 1) return 'Happy New Year';
+  if (month === 12 && day === 31) return "Happy New Year's Eve";
+  if (month === 12 && day === 25) return 'Merry Christmas';
+  if (month === 10 && day === 31) return 'Happy Halloween';
+  if (month === 2 && day === 14) return "Happy Valentine's Day";
+  if (month === 7 && day === 4) return 'Happy Independence Day';
+  if (month === 3 && day === 17) return "Happy St. Patrick's Day";
+  const easter = easterSunday(year);
+  if (month === easter.month && day === easter.day) return 'Happy Easter';
+  if (month === 5 && day === nthWeekday(year, 4, 0, 2)) return "Happy Mother's Day";
+  if (month === 6 && day === nthWeekday(year, 5, 0, 3)) return "Happy Father's Day";
+  if (month === 11 && day === nthWeekday(year, 10, 4, 4)) return 'Happy Thanksgiving';
+  return null;
+}
+
 function greeting(name: string) {
-  const h = new Date().getHours();
+  const now = new Date();
+  const holiday = holidayGreeting(now);
+  if (holiday) return name ? `${holiday}, ${name}` : holiday;
+  const h = now.getHours();
   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   return name ? `${part}, ${name}` : part;
 }
@@ -1560,7 +1607,6 @@ function ZenApp({ session }: { session: Session }) {
                     {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
                       <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
                       <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
-                      <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
                       {privateChat ? (
                         <View style={styles.privateNote}>
                           <GhostGlyph size={18} color={c.sub} />
@@ -1813,7 +1859,6 @@ const styles = StyleSheet.create({
   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 28 },
   heroLogo: { width: 52, height: 52, marginBottom: 16 },
   heroTitle: { color: '#F4F4F5', fontSize: 28, fontWeight: '600', textAlign: 'center', letterSpacing: -0.5, lineHeight: 34 },
-  heroSub: { color: '#8E8E93', fontSize: 17, marginTop: 8, textAlign: 'center' },
 
   messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
   userRow: { alignItems: 'flex-end', marginVertical: 10 },
