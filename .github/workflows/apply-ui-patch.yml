@@ -24,6 +24,6 @@ jobs:
           git fetch origin main
           git checkout -B main origin/main
           git apply --whitespace=nowarn /tmp/ui.patch
-          git add App.tsx src/BarButtons.tsx src/chats.ts src/ChatHeaderMenu.tsx
-          git commit -m "Add chat stop button, blue user bubble, and compact header menu"
+          git add App.tsx
+          git commit -m "Add holiday greeting and remove home subtitle"
           git push origin main

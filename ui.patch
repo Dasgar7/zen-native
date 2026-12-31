@@ -1,461 +1,77 @@
 diff --git a/App.tsx b/App.tsx
-index 60820b8..961ceb8 100644
+index 961ceb8..20b687f 100644
 --- a/App.tsx
 +++ b/App.tsx
-@@ -11,7 +11,8 @@ import * as Speech from 'expo-speech';
- import { SymbolView } from 'expo-symbols';
- import * as SplashScreen from 'expo-splash-screen';
- import Svg, { Path, Circle } from 'react-native-svg';
--import { GlassCircleButton, TwoLineMenuLabel, SymbolLabel, GhostLabel, type ChatMode } from './NativeControls';
-+import { GlassCircleButton, SymbolLabel, GhostLabel, type ChatMode } from './NativeControls';
-+import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
- import { GlassSurface } from './src/NativeGlass';
- import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
- import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
-@@ -48,6 +49,8 @@ import { API_BASE } from './src/env';
- type AskMode = ChatMode | 'image' | 'build';
+@@ -165,8 +165,55 @@ const PREVIEW_THREADS: Record<string, { question: string; answer: ChatMessage }>
+   },
+ };
  
- const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-+const byPinnedThenUpdated = (a: { pinned?: boolean; updatedAt: string }, b: { pinned?: boolean; updatedAt: string }) =>
-+  Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt.localeCompare(a.updatedAt);
- 
- /** True when the answer looks cut in the middle: an open code block or an unfinished HTML page. */
- function looksCut(text: string): boolean {
-@@ -285,8 +288,12 @@ function ZenApp({ session }: { session: Session }) {
-   const [draft, setDraft] = useState('');
-   const [menuFor, setMenuFor] = useState<ChatMessage | null>(null);
-   const [menuAnchor, setMenuAnchor] = useState<MessageMenuAnchor | null>(null);
-+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
-+  const [chatSearchOpen, setChatSearchOpen] = useState(false);
-+  const [chatQuery, setChatQuery] = useState('');
-   const [selectText, setSelectText] = useState<string | null>(null);
-   const inputRef = useRef<React.ElementRef<typeof TextInput>>(null);
-+  const chatSearchRef = useRef<React.ElementRef<typeof TextInput>>(null);
-   const messagesRef = useRef<ChatMessage[]>([]);
-   // The bar stays tall while it has text, even with the keyboard down.
-   const draftHasText = useRef(false);
-@@ -405,12 +412,13 @@ function ZenApp({ session }: { session: Session }) {
-       const { chats: server } = await listChats(session.token);
-       const merged = await mutateCache(uid, c => {
-         const pendingIds = new Set(c.chats.filter(t => t.pending || t.id.startsWith('local-') || c.outbox.some(o => o.chatId === t.id)).map(t => t.id));
-+        const pinnedIds = new Set(c.chats.filter(t => t.pinned).map(t => t.id));
-         const localPending = c.chats.filter(t => pendingIds.has(t.id));
-         const serverIds = new Set(server.map(s => s.id));
-         const nextList: Chat[] = [
--          ...server.map(s => ({ ...s, pending: pendingIds.has(s.id) })),
-+          ...server.map(s => ({ ...s, pending: pendingIds.has(s.id), ...(pinnedIds.has(s.id) ? { pinned: true } : {}) })),
-           ...localPending.filter(t => !serverIds.has(t.id)),
--        ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-+        ].sort(byPinnedThenUpdated);
-         for (const s of server) if (!c.messages[s.id]) c.messages[s.id] = [];
-         c.chats = nextList;
-         return nextList.slice();
-@@ -554,7 +562,7 @@ function ZenApp({ session }: { session: Session }) {
-     if (id === currentId) return;
-     const uid = session.user.id;
-     const token = session.token;
--    setCurrentId(id); setMessages([]); setDraft(''); setStatus('');
-+    setCurrentId(id); setMessages([]); setDraft(''); setStatus(''); setChatSearchOpen(false); setChatQuery('');
-     if (PREVIEW_MODE) {
-       const row = PREVIEW_THREADS[id];
-       setMessages(row ? [{ id: `${id}-q`, role: 'user', text: row.question, sources: [], steps: [] }, row.answer] : []);
-@@ -591,7 +599,7 @@ function ZenApp({ session }: { session: Session }) {
-   const newChat = useCallback(() => {
-     tap(); stopStream(); stopSpeaking();
-     privateChatRef.current = false; setPrivateChat(false);
--    setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
-+    setCurrentId(null); setMessages([]); setDraft(''); setStatus(''); setChatSearchOpen(false); setChatQuery('');
-     if (openRef.current) setDrawer(false);
-     setTimeout(() => inputRef.current?.focus(), 300);
-   }, [setDrawer, stopStream, stopSpeaking]);
-@@ -601,7 +609,7 @@ function ZenApp({ session }: { session: Session }) {
-     tap(); stopStream(); stopSpeaking();
-     const next = !privateChatRef.current;
-     privateChatRef.current = next; setPrivateChat(next);
--    setCurrentId(null); setMessages([]); setDraft(''); setStatus('');
-+    setCurrentId(null); setMessages([]); setDraft(''); setStatus(''); setChatSearchOpen(false); setChatQuery('');
-     if (openRef.current) setDrawer(false);
-   }, [setDrawer, stopStream, stopSpeaking]);
- 
-@@ -638,39 +646,53 @@ function ZenApp({ session }: { session: Session }) {
-     Alert.prompt('Rename chat', undefined, (value: string) => { void apply(value || ''); }, undefined, t.title || '');
-   }, [loadThreads, session.token, session.user.id]);
- 
-+  /** Pin or unpin a chat at the top of the sidebar. The phone keeps the flag. */
-+  const togglePin = useCallback(async (t: Chat) => {
-+    const next = !t.pinned;
-+    const sort = (list: Chat[]) => list.slice().sort(byPinnedThenUpdated);
-+    setThreads(list => sort(list.map(x => (x.id === t.id ? { ...x, pinned: next } : x))));
-+    await mutateCache(session.user.id, c => {
-+      const row = c.chats.find(x => x.id === t.id);
-+      if (row) row.pinned = next;
-+      c.chats = sort(c.chats);
-+    });
-+  }, [session.user.id]);
++/** Easter Sunday (Western date) for a year, as month 3–4 and day. */
++function easterSunday(year: number): { month: number; day: number } {
++  const a = year % 19;
++  const b = Math.floor(year / 100);
++  const c = year % 100;
++  const d = Math.floor(b / 4);
++  const e = b % 4;
++  const f = Math.floor((b + 8) / 25);
++  const g = Math.floor((b - f + 1) / 3);
++  const h = (19 * a + b - d - g + 15) % 30;
++  const i = Math.floor(c / 4);
++  const k = c % 4;
++  const l = (32 + 2 * e + 2 * i - h - k) % 7;
++  const m = Math.floor((a + 11 * h + 22 * l) / 451);
++  const n = h + l - 7 * m + 114;
++  return { month: Math.floor(n / 31), day: (n % 31) + 1 };
++}
 +
-+  const removeThread = useCallback(async (t: Chat) => {
-+    const uid = session.user.id;
-+    const dropLocal = () => mutateCache(uid, c => {
-+      c.chats = c.chats.filter(x => x.id !== t.id);
-+      delete c.messages[t.id];
-+      c.outbox = c.outbox.filter(o => o.chatId !== t.id);
-+    });
-+    if (t.id.startsWith('local-') || !session.token) {
-+      await dropLocal();
-+    } else {
-+      try {
-+        await deleteChat(session.token, t.id);
-+      } catch (err) {
-+        if (!(err instanceof ApiError && err.status === 404)) {
-+          Alert.alert('Couldn’t delete chat', err instanceof Error ? err.message : 'Try again.');
-+          return;
-+        }
-+      }
-+      await dropLocal();
-+    }
-+    if (t.id === currentId) newChat();
-+    loadThreads();
-+  }, [currentId, loadThreads, newChat, session.token, session.user.id]);
++/** Day of the month for the nth weekday (0 = Sunday) of a month (0 = January). */
++function nthWeekday(year: number, month: number, weekday: number, n: number): number {
++  const first = new Date(year, month, 1).getDay();
++  return 1 + ((weekday - first + 7) % 7) + (n - 1) * 7;
++}
 +
-   const threadActions = useCallback((t: Chat) => {
-     tap();
-     Alert.alert(t.title || 'Chat', undefined, [
-       { text: 'Rename', onPress: () => renameThread(t) },
-       { text: 'Delete', style: 'destructive', onPress: () => Alert.alert('Delete chat?', `“${t.title}” will be deleted everywhere you use Zen.`, [
-         { text: 'Cancel', style: 'cancel' },
--        { text: 'Delete', style: 'destructive', onPress: async () => {
--          const uid = session.user.id;
--          const dropLocal = () => mutateCache(uid, c => {
--            c.chats = c.chats.filter(x => x.id !== t.id);
--            delete c.messages[t.id];
--            c.outbox = c.outbox.filter(o => o.chatId !== t.id);
--          });
--          if (t.id.startsWith('local-') || !session.token) {
--            await dropLocal();
--          } else {
--            try {
--              await deleteChat(session.token, t.id);
--            } catch (err) {
--              if (!(err instanceof ApiError && err.status === 404)) {
--                Alert.alert('Couldn’t delete chat', err instanceof Error ? err.message : 'Try again.');
--                return;
--              }
--            }
--            await dropLocal();
--          }
--          if (t.id === currentId) newChat();
--          loadThreads();
--        } },
-+        { text: 'Delete', style: 'destructive', onPress: () => { void removeThread(t); } },
-       ]) },
-       { text: 'Cancel', style: 'cancel' },
-     ]);
--  }, [currentId, loadThreads, newChat, renameThread, session.token, session.user.id]);
-+  }, [removeThread, renameThread]);
- 
-   /** Ask the image route for a picture and show it as a card in the chat. */
-   const sendImage = useCallback(async (prompt: string) => {
-@@ -1054,6 +1076,11 @@ function ZenApp({ session }: { session: Session }) {
-     return threads.filter(t => !q || (t.title || '').toLowerCase().includes(q));
-   }, [threads, search]);
-   const current = threads.find(t => t.id === currentId);
-+  const visibleMessages = useMemo(() => {
-+    const q = chatQuery.trim().toLowerCase();
-+    if (!chatSearchOpen || !q) return messages;
-+    return messages.filter(m => (m.text || '').toLowerCase().includes(q));
-+  }, [messages, chatSearchOpen, chatQuery]);
- 
-   // The backdrop fades on the same value as the slide, so they move together.
-   const dimOpacity = drawerX.interpolate({ inputRange: [0, drawerW], outputRange: [0, 1], extrapolate: 'clamp' });
-@@ -1110,6 +1137,39 @@ function ZenApp({ session }: { session: Session }) {
-     if (action === 'retry') retryTurn(item);
-   };
- 
-+  /** One choice from the three-dots menu in the chat header. */
-+  const runChatAction = (action: ChatMenuAction) => {
-+    setChatMenuOpen(false);
-+    const t = current;
-+    if (action === 'pin') {
-+      if (t) void togglePin(t);
-+      return;
-+    }
-+    if (action === 'rename') {
-+      if (t) renameThread(t);
-+      return;
-+    }
-+    if (action === 'share') {
-+      const text = messages.filter(m => m.text.trim()).map(m => `${m.role === 'user' ? 'You' : 'Zen'}: ${m.text}`).join('\n\n');
-+      if (text) Share.share({ title: current?.title || 'Zen chat', message: text }).catch(() => undefined);
-+      return;
-+    }
-+    if (action === 'search') {
-+      setChatSearchOpen(true);
-+      setChatQuery('');
-+      setTimeout(() => chatSearchRef.current?.focus(), 120);
-+      return;
-+    }
-+    if (action === 'delete') {
-+      if (!t) { if (messages.length) newChat(); return; }
-+      const title = t.title || 'This chat';
-+      Alert.alert('Delete chat?', `“${title}” will be deleted everywhere you use Zen.`, [
-+        { text: 'Cancel', style: 'cancel' },
-+        { text: 'Delete', style: 'destructive', onPress: () => { void removeThread(t); } },
-+      ]);
-+    }
-+  };
++/** A holiday greeting for the date, or null on a normal day. */
++function holidayGreeting(now: Date): string | null {
++  const year = now.getFullYear();
++  const month = now.getMonth() + 1;
++  const day = now.getDate();
++  if (month === 1 && day === 1) return 'Happy New Year';
++  if (month === 12 && day === 31) return "Happy New Year's Eve";
++  if (month === 12 && day === 25) return 'Merry Christmas';
++  if (month === 10 && day === 31) return 'Happy Halloween';
++  if (month === 2 && day === 14) return "Happy Valentine's Day";
++  if (month === 7 && day === 4) return 'Happy Independence Day';
++  if (month === 3 && day === 17) return "Happy St. Patrick's Day";
++  const easter = easterSunday(year);
++  if (month === easter.month && day === easter.day) return 'Happy Easter';
++  if (month === 5 && day === nthWeekday(year, 4, 0, 2)) return "Happy Mother's Day";
++  if (month === 6 && day === nthWeekday(year, 5, 0, 3)) return "Happy Father's Day";
++  if (month === 11 && day === nthWeekday(year, 10, 4, 4)) return 'Happy Thanksgiving';
++  return null;
++}
 +
-   /** The plus orb opens the menu: attach media or pick a creation mode. */
-   const cycleMode = useCallback(() => {
-     tap();
-@@ -1413,10 +1473,16 @@ function ZenApp({ session }: { session: Session }) {
-         <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
-           <SafeAreaView style={styles.safe}>
-             <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
--              {/* Same glass as the sidebar search button, so all three match. */}
--              <GlassCircleButton size={44} iconSize={20} systemImage="line.3.horizontal" glyph="☰" label="Open chats" nativeIcon={<TwoLineMenuLabel />} onPress={() => setDrawer(!openRef.current)}>
--                <MenuGlyph size={20} />
--              </GlassCircleButton>
-+              {/* No glass on the sidebar button: just the icon. */}
-+              <Pressable
-+                onPress={() => { tap(); setDrawer(!openRef.current); }}
-+                accessibilityRole="button"
-+                accessibilityLabel="Open chats"
-+                hitSlop={10}
-+                style={({ pressed }) => [styles.headerBareButton, pressed && { opacity: 0.6 }]}
-+              >
-+                <MenuGlyph size={23} color={c.text} />
-+              </Pressable>
-               {privateChat ? (
-                 <View style={styles.headerCenter}>
-                   <Text style={[styles.headerTitle, styles.headerTitleTight, { color: c.text }]} numberOfLines={1}>Private chat</Text>
-@@ -1425,11 +1491,45 @@ function ZenApp({ session }: { session: Session }) {
-               ) : (
-                 <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
-               )}
--              {/* Only one button on the right: the Claude-style ghost for Private Chat. */}
--              <GlassCircleButton size={44} iconSize={20} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
--                <GhostGlyph size={21} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
--              </GlassCircleButton>
-+              {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu. */}
-+              <View style={styles.headerRight}>
-+                {messages.length > 0 ? (
-+                  <>
-+                    <GlassCircleButton size={36} iconSize={17} systemImage="square.and.pencil" glyph="✎" label="New chat" nativeIcon={<SymbolLabel systemName="square.and.pencil" size={16} />} onPress={newChat}>
-+                      <ComposeGlyph size={18} />
-+                    </GlassCircleButton>
-+                    <GlassCircleButton size={36} iconSize={17} systemImage="ellipsis" glyph="⋯" label="Chat options" nativeIcon={<SymbolLabel systemName="ellipsis" size={17} />} onPress={() => { tap(); setChatMenuOpen(true); }}>
-+                      <Icon name="ellipsis" glyph="⋯" size={18} />
-+                    </GlassCircleButton>
-+                  </>
-+                ) : (
-+                  <GlassCircleButton size={36} iconSize={17} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
-+                    <GhostGlyph size={18} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
-+                  </GlassCircleButton>
-+                )}
-+              </View>
-             </View>
-+            {tab === 'chat' && chatSearchOpen ? (
-+              <View style={styles.chatSearchBar}>
-+                <Icon name="magnifyingglass" glyph="⌕" size={16} color="#A1A1AA" />
-+                <TextInput
-+                  ref={chatSearchRef}
-+                  value={chatQuery}
-+                  onChangeText={setChatQuery}
-+                  placeholder="Search conversation"
-+                  placeholderTextColor="#8E8E93"
-+                  style={styles.chatSearchInput}
-+                  keyboardAppearance="dark"
-+                  returnKeyType="search"
-+                  autoCorrect={false}
-+                  accessibilityLabel="Search conversation"
-+                />
-+                {chatQuery.trim() ? <Text style={styles.chatSearchCount}>{visibleMessages.length} {visibleMessages.length === 1 ? 'result' : 'results'}</Text> : null}
-+                <Pressable onPress={() => { setChatSearchOpen(false); setChatQuery(''); Keyboard.dismiss(); }} hitSlop={10} accessibilityLabel="Close search">
-+                  <Text style={styles.chatSearchClose}>Done</Text>
-+                </Pressable>
-+              </View>
-+            ) : null}
-             <Animated.View style={{ flex: 1, transform: [{ translateY: settle }] }}>
-               <KeyboardAvoidingView
-                 style={{ flex: 1 }}
-@@ -1473,12 +1573,13 @@ function ZenApp({ session }: { session: Session }) {
-                   <View style={{ flex: 1 }}>
-                     <FlatList
-                       ref={listRef}
--                      data={messages}
-+                      data={visibleMessages}
-                       keyExtractor={m => m.id}
-                       renderItem={renderMessage}
-                       contentContainerStyle={styles.messageList}
-                       keyboardDismissMode="interactive"
-                       keyboardShouldPersistTaps="handled"
-+                      ListEmptyComponent={chatQuery.trim() ? <Text style={styles.chatSearchEmpty}>No messages match “{chatQuery.trim()}”.</Text> : undefined}
-                       onScroll={onScroll}
-                       scrollEventThrottle={32}
-                       onContentSizeChange={() => { if (atBottom) listRef.current?.scrollToEnd({ animated: busy }); }}
-@@ -1665,6 +1766,13 @@ function ZenApp({ session }: { session: Session }) {
-           <VoiceMode token={session.token} onAsk={askVoice} onClose={() => setVoiceOpen(false)} />
-         </View>
-       ) : null}
-+      <ChatHeaderMenu
-+        visible={chatMenuOpen}
-+        top={insets.top + headerHeight}
-+        pinned={!!current?.pinned}
-+        onClose={() => setChatMenuOpen(false)}
-+        onAction={runChatAction}
-+      />
-       <MessageMenu
-         visible={!!menuFor}
-         anchor={menuAnchor}
-@@ -1688,6 +1796,13 @@ const styles = StyleSheet.create({
-   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
- 
-   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
-+  headerBareButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-+  chatSearchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 40, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)' },
-+  chatSearchInput: { flex: 1, color: '#F4F4F5', fontSize: 15, paddingVertical: 0 },
-+  chatSearchCount: { color: '#8E8E93', fontSize: 12 },
-+  chatSearchClose: { color: '#0A84FF', fontSize: 15, fontWeight: '600' },
-+  chatSearchEmpty: { color: '#8E8E93', fontSize: 15, textAlign: 'center', marginTop: 28 },
-   headerCenter: { flex: 1, alignItems: 'center', justifyContent: 'center', marginHorizontal: 8 },
-   headerTitleTight: { flex: 0, marginHorizontal: 0 },
-   headerPrivateSub: { fontSize: 12, marginTop: 1 },
-@@ -1702,8 +1817,8 @@ const styles = StyleSheet.create({
+ function greeting(name: string) {
+-  const h = new Date().getHours();
++  const now = new Date();
++  const holiday = holidayGreeting(now);
++  if (holiday) return name ? `${holiday}, ${name}` : holiday;
++  const h = now.getHours();
+   const part = h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+   return name ? `${part}, ${name}` : part;
+ }
+@@ -1560,7 +1607,6 @@ function ZenApp({ session }: { session: Session }) {
+                     {loadingThread ? <ActivityIndicator color={ACCENT} /> : <>
+                       <Image source={require('./assets/logo.png')} style={styles.heroLogo} resizeMode="contain" />
+                       <Text style={[styles.heroTitle, { color: c.text }]}>{greeting(firstName)}</Text>
+-                      <Text style={[styles.heroSub, { color: c.sub }]}>What’s on your mind?</Text>
+                       {privateChat ? (
+                         <View style={styles.privateNote}>
+                           <GhostGlyph size={18} color={c.sub} />
+@@ -1813,7 +1859,6 @@ const styles = StyleSheet.create({
+   welcome: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingBottom: 28 },
+   heroLogo: { width: 52, height: 52, marginBottom: 16 },
+   heroTitle: { color: '#F4F4F5', fontSize: 28, fontWeight: '600', textAlign: 'center', letterSpacing: -0.5, lineHeight: 34 },
+-  heroSub: { color: '#8E8E93', fontSize: 17, marginTop: 8, textAlign: 'center' },
  
    messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
    userRow: { alignItems: 'flex-end', marginVertical: 10 },
--  userBubble: { maxWidth: '82%', backgroundColor: '#262629', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
--  userText: { color: '#F4F4F5', fontSize: 17, lineHeight: 24 },
-+  userBubble: { maxWidth: '82%', backgroundColor: '#233B5F', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
-+  userText: { color: '#FFFFFF', fontSize: 17, lineHeight: 24 },
-   assistantBlock: { marginTop: 6, marginBottom: 14 },
-   retryRow: { alignSelf: 'flex-start', marginTop: 6, marginBottom: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(255,69,58,0.12)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,69,58,0.4)' },
-   retryText: { color: '#FF8A8A', fontSize: 15 },
-diff --git a/src/BarButtons.tsx b/src/BarButtons.tsx
-index 2dde76c..76a5728 100644
---- a/src/BarButtons.tsx
-+++ b/src/BarButtons.tsx
-@@ -1,5 +1,5 @@
- import React, { useEffect, useRef } from 'react';
--import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet } from 'react-native';
-+import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
- import Svg, { Path, Rect } from 'react-native-svg';
- import { GlassFill, tapHaptic } from './NativeGlass';
- 
-@@ -116,13 +116,13 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }:
-       onStartShouldSetResponder={() => true}
-       style={({ pressed }) => [{
-         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
--        backgroundColor: busy ? 'rgba(255,255,255,0.16)' : 'transparent',
-+        backgroundColor: busy ? '#FFFFFF' : 'transparent',
-         opacity: pressed && !voice ? 0.88 : 1,
-         transform: [{ scale: pressed && !voice ? 0.96 : 1 }],
-       }]}
-     >
-       {busy ? (
--        <ActivityIndicator size="small" color="#FFFFFF" />
-+        <StopSquare size={Math.round(size * 0.36)} color="#111114" />
-       ) : voice ? (
-         <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
-       ) : (
-diff --git a/src/ChatHeaderMenu.tsx b/src/ChatHeaderMenu.tsx
-new file mode 100644
-index 0000000..c300646
---- /dev/null
-+++ b/src/ChatHeaderMenu.tsx
-@@ -0,0 +1,81 @@
-+/** The three-dots menu for the open conversation: Pin, Rename, Share, Search conversation, Delete. */
-+import React from 'react';
-+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-+import { BlurView } from 'expo-blur';
-+import { SymbolView } from 'expo-symbols';
-+
-+export type ChatMenuAction = 'pin' | 'rename' | 'share' | 'search' | 'delete';
-+
-+const ITEMS: { id: ChatMenuAction; label: string; icon: string; glyph: string; destructive?: boolean }[] = [
-+  { id: 'pin', label: 'Pin', icon: 'pin', glyph: '📌' },
-+  { id: 'rename', label: 'Rename', icon: 'pencil', glyph: '✎' },
-+  { id: 'share', label: 'Share', icon: 'square.and.arrow.up', glyph: '⇪' },
-+  { id: 'search', label: 'Search conversation', icon: 'magnifyingglass', glyph: '⌕' },
-+  { id: 'delete', label: 'Delete', icon: 'trash', glyph: '🗑', destructive: true },
-+];
-+
-+function MenuIcon({ name, glyph, color }: { name: string; glyph: string; color: string }) {
-+  if (Platform.OS === 'ios') return <SymbolView name={name as any} size={18} tintColor={color} />;
-+  return <Text style={[styles.glyph, { color }]}>{glyph}</Text>;
-+}
-+
-+export function ChatHeaderMenu({
-+  visible, top, pinned, onClose, onAction,
-+}: {
-+  visible: boolean;
-+  /** Where the menu starts, below the header. */
-+  top: number;
-+  pinned?: boolean;
-+  onClose: () => void;
-+  onAction: (action: ChatMenuAction) => void;
-+}) {
-+  return (
-+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Dismiss chat menu">
-+        <BlurView intensity={28} tint="dark" style={StyleSheet.absoluteFill} />
-+        <View style={styles.dim} />
-+      </Pressable>
-+      <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-+        <View style={[styles.menu, { top }]}>
-+          {ITEMS.map((item, index) => {
-+            const color = item.destructive ? '#FF453A' : '#F4F4F5';
-+            const label = item.id === 'pin' && pinned ? 'Unpin' : item.label;
-+            return (
-+              <Pressable
-+                key={item.id}
-+                onPress={() => onAction(item.id)}
-+                style={({ pressed }) => [styles.row, index > 0 && styles.rowLine, pressed && styles.rowPressed]}
-+                accessibilityRole="button"
-+                accessibilityLabel={item.label}
-+              >
-+                <MenuIcon name={item.icon} glyph={item.glyph} color={color} />
-+                <Text style={[styles.label, { color }]}>{label}</Text>
-+              </Pressable>
-+            );
-+          })}
-+        </View>
-+      </View>
-+    </Modal>
-+  );
-+}
-+
-+const styles = StyleSheet.create({
-+  backdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-+  dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.38)' },
-+  menu: {
-+    position: 'absolute',
-+    right: 16,
-+    width: 224,
-+    borderRadius: 18,
-+    overflow: 'hidden',
-+    backgroundColor: 'rgba(44,44,46,0.94)',
-+    borderWidth: StyleSheet.hairlineWidth,
-+    borderColor: 'rgba(255,255,255,0.12)',
-+    paddingVertical: 6,
-+  },
-+  row: { minHeight: 46, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
-+  rowLine: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: 'rgba(255,255,255,0.06)' },
-+  rowPressed: { backgroundColor: 'rgba(255,255,255,0.08)' },
-+  label: { fontSize: 17 },
-+  glyph: { fontSize: 16, width: 20, textAlign: 'center' },
-+});
-diff --git a/src/chats.ts b/src/chats.ts
-index d7296b9..e179f73 100644
---- a/src/chats.ts
-+++ b/src/chats.ts
-@@ -19,6 +19,8 @@ export type Chat = {
-   createdAt: string;
-   updatedAt: string;
-   archived: boolean;
-+  /** Pinned chats stay at the top of the sidebar list. */
-+  pinned?: boolean;
-   /** True while the chat or one of its messages is still waiting to be saved on the server. */
-   pending?: boolean;
- };
