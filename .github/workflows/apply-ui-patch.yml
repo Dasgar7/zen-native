@@ -24,6 +24,6 @@ jobs:
           git fetch origin main
           git checkout -B main origin/main
           git apply --whitespace=nowarn /tmp/ui.patch
-          git add App.tsx
-          git commit -m "Add holiday greeting and remove home subtitle"
+          git add -A
+          git commit -m "Use dark glass for tall composer and fix simulator flows [skip ci]"
           git push origin main
