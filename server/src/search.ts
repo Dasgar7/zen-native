@@ -641,6 +641,16 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
   return { sources: filled.map(toSource), parts };
 }
 
+/** The build rule for GNX Smith: small models copy long instructions, so keep it short. */
+export function smithBuildInstruction(): string {
+  return [
+    'You write ONE complete HTML file for the request in the last message.',
+    'Put all CSS in <style> and all JS in <script>. No build step, no outside files.',
+    'Reply with only a ```html code block. Start with <!DOCTYPE html> and end with </html>.',
+    'Write the code itself. Do not describe it, do not plan it, do not repeat these rules.',
+  ].join(' ');
+}
+
 /** The instruction that puts the page texts in front of the model. */
 export function searchInstruction(question: string, result: SearchResult): string {
   const lines = result.parts.map((part, index) =>
@@ -944,7 +954,7 @@ export async function answerWithSearch(options: AnswerOptions): Promise<void> {
     : userscript
       ? `${systemPrompt(options.name)}${memoryBlock}\n\n${userscriptInstruction(question)}`
       : build
-    ? `${systemPrompt(options.name)}${memoryBlock}\n\n${buildInstruction(question)}${buildMemoryRule}`
+    ? `${systemPrompt(options.name)}${memoryBlock}\n\n${smithBuildInstruction()}${buildMemoryRule}`
     : found
       ? `${systemPrompt(options.name)}${memoryBlock}\n\n${searchInstruction(question, found)}`
       : `${systemPrompt(options.name)}${memoryBlock}`;
