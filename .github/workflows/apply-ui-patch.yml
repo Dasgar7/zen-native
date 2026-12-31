@@ -1,0 +1,29 @@
+name: Apply Zen UI patch
+
+on:
+  push:
+    branches: [freebuff/zen-ui-patch]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/zen-ui-patch
+          fetch-depth: 0
+      - name: Apply patch on main
+        run: |
+          set -euo pipefail
+          cp ui.patch /tmp/ui.patch
+          git config user.name "zen-builds"
+          git config user.email "builds@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          git apply --whitespace=nowarn /tmp/ui.patch
+          git add App.tsx src/BarButtons.tsx src/chats.ts src/ChatHeaderMenu.tsx
+          git commit -m "Add chat stop button, blue user bubble, and compact header menu"
+          git push origin main
