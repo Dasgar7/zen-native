@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { GlassFill, tapHaptic } from './NativeGlass';
 
@@ -116,13 +116,13 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: busy ? 'rgba(255,255,255,0.16)' : 'transparent',
+        backgroundColor: busy ? '#FFFFFF' : 'transparent',
         opacity: pressed && !voice ? 0.88 : 1,
         transform: [{ scale: pressed && !voice ? 0.96 : 1 }],
       }]}
     >
       {busy ? (
-        <ActivityIndicator size="small" color="#FFFFFF" />
+        <StopSquare size={Math.round(size * 0.36)} color="#111114" />
       ) : voice ? (
         <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
       ) : (

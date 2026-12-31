@@ -19,6 +19,8 @@ export type Chat = {
   createdAt: string;
   updatedAt: string;
   archived: boolean;
+  /** Pinned chats stay at the top of the sidebar list. */
+  pinned?: boolean;
   /** True while the chat or one of its messages is still waiting to be saved on the server. */
   pending?: boolean;
 };
