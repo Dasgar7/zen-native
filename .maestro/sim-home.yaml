@@ -6,3 +6,4 @@ appId: ai.zen.app
     visible: "Open chats"
     timeout: 30000
 - waitForAnimationToEnd
+- takeScreenshot: shots-sim/01-home

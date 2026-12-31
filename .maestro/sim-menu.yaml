@@ -4,4 +4,4 @@ appId: ai.zen.app
 - extendedWaitUntil:
     visible: "Pin"
     timeout: 5000
-- takeScreenshot: shots-sim/03-menu
+- takeScreenshot: shots-sim/04-menu

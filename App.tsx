@@ -16,7 +16,7 @@ import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
 import { GlassSurface } from './src/NativeGlass';
 import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
 import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
-import { PREVIEW_MODE } from './src/preview';
+import { PREVIEW_EMPTY, PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
 import { PlusSheet, type PlusAction } from './src/PlusSheet';
 import { pickFile, pickImage, pickVideo } from './src/attachments';
@@ -330,7 +330,7 @@ function ZenApp({ session }: { session: Session }) {
   const privateChatRef = useRef(false);
   const currentIdRef = useRef<string | null>(null);
   useEffect(() => { currentIdRef.current = currentId; }, [currentId]);
-  const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE ? [PREVIEW_DEMO] : []));
+  const [messages, setMessages] = useState<ChatMessage[]>(() => (PREVIEW_MODE && !PREVIEW_EMPTY ? [PREVIEW_DEMO] : []));
   const [loadingThread, setLoadingThread] = useState(false);
   const [draft, setDraft] = useState('');
   const [menuFor, setMenuFor] = useState<ChatMessage | null>(null);
