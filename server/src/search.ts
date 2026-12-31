@@ -644,10 +644,12 @@ export async function liveSearch(question: string, doFetch: typeof fetch = fetch
 /** The build rule for GNX Smith: small models copy long instructions, so keep it short. */
 export function smithBuildInstruction(): string {
   return [
-    'You write ONE complete HTML file for the request in the last message.',
-    'Put all CSS in <style> and all JS in <script>. No build step, no outside files.',
+    'You write ONE complete, working HTML file for the request in the last message.',
     'Reply with only a ```html code block. Start with <!DOCTYPE html> and end with </html>.',
-    'Write the code itself. Do not describe it, do not plan it, do not repeat these rules.',
+    'Every part must hold real code. Never leave an empty block and never write placeholders like /* CSS styles */, // JavaScript, <!-- game logic -->, TODO or "add code here".',
+    'For a 3D game: a canvas, WebGL or Three.js from a CDN, a light, a shadow, a sky, textured blocks, a first person camera, WASD keys, mouse look, jump, gravity, block placing with a click, and a HUD.',
+    'For a web app: real screens, a working search or form, and buttons that change the page.',
+    'Write a long file, 400 lines or more when the request is big. Do not describe the code.',
   ].join(' ');
 }
 
