@@ -655,9 +655,14 @@ export function buildApp(options: BuildOptions): FastifyInstance {
       write(`data: ${JSON.stringify(event)}\n\n`);
     };
     const finish = () => {
+      clearInterval(beat);
       write('data: [DONE]\n\n');
       try { if (!raw.destroyed && !raw.writableEnded) raw.end(); } catch { /* the app left; the answer is saved */ }
     };
+    // A slow model can think for a minute before the first word. A comment line
+    // every 10 seconds keeps the phone from giving up while it waits.
+    const beat = setInterval(() => write(': keepalive\n\n'), 10000);
+    raw.on('close', () => clearInterval(beat));
     // ---- Memory: learn from a clear correction in this message, then load the account's memory ----
     let memoryContext = '';
     const provider = claims.providers?.includes('google') ? 'google' as const : 'phone' as const;
