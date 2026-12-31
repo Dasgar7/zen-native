@@ -1,0 +1,17 @@
+appId: ai.zen.app
+---
+- tapOn:
+    point: "50%,92%"
+- waitForAnimationToEnd
+- inputText: "Hi"
+- extendedWaitUntil:
+    visible: "Send"
+    timeout: 5000
+- tapOn: "Send"
+- extendedWaitUntil:
+    visible: "Stop"
+    timeout: 8000
+- takeScreenshot: shots-sim/02-busy
+- tapOn: "Stop"
+- waitForAnimationToEnd
+- takeScreenshot: shots-sim/02b-stopped
