@@ -1,6 +1,7 @@
 appId: ai.zen.app
 ---
-- hideKeyboard
+- tapOn:
+    point: "50%,35%"
 - waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "Chat options"

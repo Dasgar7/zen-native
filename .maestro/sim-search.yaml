@@ -4,7 +4,8 @@ appId: ai.zen.app
     when:
       notVisible: "Search conversation"
     commands:
-      - hideKeyboard
+      - tapOn:
+          point: "50%,35%"
       - waitForAnimationToEnd
       - extendedWaitUntil:
           visible: "Chat options"
