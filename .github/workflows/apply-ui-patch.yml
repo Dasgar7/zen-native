@@ -1,6 +1,7 @@
 name: Apply Zen UI patch
 
 on:
+  workflow_dispatch:
   push:
     branches: [freebuff/zen-ui-patch]
 
