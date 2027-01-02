@@ -25,5 +25,5 @@ jobs:
           git checkout -B main origin/main
           git apply --whitespace=nowarn /tmp/ui.patch
           git add -A
-          git commit -m "Use dark glass for tall composer and fix simulator flows [skip ci]"
+          git commit -m "Put new chat and chat options in one larger glass pill [skip ci]"
           git push origin main

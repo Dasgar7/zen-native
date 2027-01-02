@@ -1,202 +1,90 @@
-diff --git a/.maestro/sim-menu.yaml b/.maestro/sim-menu.yaml
-index 8148970..f1dee5a 100644
---- a/.maestro/sim-menu.yaml
-+++ b/.maestro/sim-menu.yaml
-@@ -1,9 +1,23 @@
- appId: ai.zen.app
- ---
-+- hideKeyboard
+diff --git a/.maestro/sim-new-chat.yaml b/.maestro/sim-new-chat.yaml
+new file mode 100644
+index 0000000..6585f53
+--- /dev/null
++++ b/.maestro/sim-new-chat.yaml
+@@ -0,0 +1,10 @@
++appId: ai.zen.app
++---
++- tapOn:
++    id: "header-new-chat"
 +- waitForAnimationToEnd
- - extendedWaitUntil:
-     visible: "Chat options"
--    timeout: 15000
-+    timeout: 20000
- - tapOn: "Chat options"
- - extendedWaitUntil:
-     visible: "Pin"
++- extendedWaitUntil:
++    visible: "Private Chat"
 +    timeout: 10000
-+- extendedWaitUntil:
-+    visible: "Rename"
-+    timeout: 5000
-+- extendedWaitUntil:
-+    visible: "Share conversation"
-+    timeout: 5000
-+- extendedWaitUntil:
-+    visible: "Search conversation"
-+    timeout: 5000
-+- extendedWaitUntil:
-+    visible: "Delete"
-     timeout: 5000
-diff --git a/.maestro/sim-search.yaml b/.maestro/sim-search.yaml
-index 10af50f..cd54656 100644
---- a/.maestro/sim-search.yaml
-+++ b/.maestro/sim-search.yaml
-@@ -1,13 +1,20 @@
- appId: ai.zen.app
- ---
--- tapOn:
--    text: "Dismiss chat menu"
--    optional: true
--- tapOn:
--    text: "Chat options"
--    optional: true
--- extendedWaitUntil:
--    visible: "Search conversation"
--    timeout: 8000
-+- runFlow:
-+    when:
-+      notVisible: "Search conversation"
-+    commands:
-+      - hideKeyboard
-+      - waitForAnimationToEnd
-+      - extendedWaitUntil:
-+          visible: "Chat options"
-+          timeout: 20000
-+      - tapOn: "Chat options"
-+      - extendedWaitUntil:
-+          visible: "Search conversation"
-+          timeout: 10000
- - tapOn: "Search conversation"
- - waitForAnimationToEnd
-+- extendedWaitUntil:
-+    visible: "Close search"
-+    timeout: 8000
++- assertNotVisible:
++    id: "header-chat-options"
 diff --git a/App.tsx b/App.tsx
-index 8307142..992ee8f 100644
+index 992ee8f..d8f197c 100644
 --- a/App.tsx
 +++ b/App.tsx
-@@ -15,7 +15,6 @@ import { GlassCircleButton, SymbolLabel, GhostLabel, type ChatMode } from './Nat
- import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
- import { GlassSurface } from './src/NativeGlass';
- import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
--import { WinterSurface, useAuroraSpin, useReduceMotion } from './src/WinterBar';
- import { PREVIEW_EMPTY, PREVIEW_MODE } from './src/preview';
- import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
- import { PlusSheet, type PlusAction } from './src/PlusSheet';
-@@ -419,29 +418,13 @@ function ZenApp({ session }: { session: Session }) {
-     return room >= 102 ? 102 : 90;
-   }, [keyboardHeight, headerHeight, screenH, insets.top]);
-   const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
--  // Closed pill is a capsule; the tall bar keeps a slightly tighter 28 pt radius.
--  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 28], extrapolate: 'clamp' });
-+  // Closed pill is a capsule; the tall bar keeps the same 27 pt rounded shape.
-+  const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 27], extrapolate: 'clamp' });
-   const secondRowHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [0, grownBar - 58], extrapolate: 'clamp' });
+@@ -1511,7 +1511,7 @@ function ZenApp({ session }: { session: Session }) {
+                 hitSlop={10}
+                 style={({ pressed }) => [styles.headerBareButton, pressed && { opacity: 0.6 }]}
+               >
+-                <MenuGlyph size={23} color={c.text} />
++                <MenuGlyph size={26} color={c.text} />
+               </Pressable>
+               {privateChat ? (
+                 <View style={styles.headerCenter}>
+@@ -1521,20 +1521,36 @@ function ZenApp({ session }: { session: Session }) {
+               ) : (
+                 <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+               )}
+-              {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu. */}
++              {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu in one shared glass pill. */}
+               <View style={styles.headerRight}>
+                 {messages.length > 0 ? (
+-                  <>
+-                    <GlassCircleButton size={36} iconSize={17} systemImage="square.and.pencil" glyph="✎" label="New chat" nativeIcon={<SymbolLabel systemName="square.and.pencil" size={16} />} onPress={newChat}>
+-                      <ComposeGlyph size={18} />
+-                    </GlassCircleButton>
+-                    <GlassCircleButton size={36} iconSize={17} systemImage="ellipsis" glyph="⋯" label="Chat options" nativeIcon={<SymbolLabel systemName="ellipsis" size={17} />} onPress={() => { tap(); setChatMenuOpen(true); }}>
+-                      <Icon name="ellipsis" glyph="⋯" size={18} />
+-                    </GlassCircleButton>
+-                  </>
++                  <GlassSurface radius={22} interactive style={styles.headerPill}>
++                    <View style={styles.headerPillRow}>
++                      <Pressable
++                        onPress={newChat}
++                        testID="header-new-chat"
++                        accessibilityRole="button"
++                        accessibilityLabel="New chat"
++                        hitSlop={6}
++                        style={({ pressed }) => [styles.headerPillButton, pressed && { opacity: 0.6 }]}
++                      >
++                        <ComposeGlyph size={21} color={c.text} />
++                      </Pressable>
++                      <Pressable
++                        onPress={() => { tap(); setChatMenuOpen(true); }}
++                        testID="header-chat-options"
++                        accessibilityRole="button"
++                        accessibilityLabel="Chat options"
++                        hitSlop={6}
++                        style={({ pressed }) => [styles.headerPillButton, pressed && { opacity: 0.6 }]}
++                      >
++                        <Icon name="ellipsis" glyph="⋯" size={22} color={c.text} />
++                      </Pressable>
++                    </View>
++                  </GlassSurface>
+                 ) : (
+-                  <GlassCircleButton size={36} iconSize={17} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
+-                    <GhostGlyph size={18} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
++                  <GlassCircleButton size={44} iconSize={20} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
++                    <GhostGlyph size={21} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
+                   </GlassCircleButton>
+                 )}
+               </View>
+@@ -1810,8 +1826,11 @@ const styles = StyleSheet.create({
+   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
  
--  // ---- Winter bar: only the tall state changes, the closed bar stays plain ----
-+  // ---- Tall bar: same dark glass as the closed bar, with a soft dark tint ----
-   const [focused, setFocused] = useState(false);
--  const [winterMounted, setWinterMounted] = useState(false);
--  const winterFade = useRef(new Animated.Value(0)).current;
--  const [barWidth, setBarWidth] = useState(Math.round(screenW - 32));
--  const reduceMotion = useReduceMotion();
-   const tall = focused || draft.trim().length > 0;
--  const winterSpin = useAuroraSpin(tall || winterMounted, reduceMotion);
--  useEffect(() => {
--    if (tall) setWinterMounted(true);
--    const anim = Animated.timing(winterFade, {
--      toValue: tall ? 0.4 : 0,
--      duration: tall ? 260 : 200,
--      easing: Easing.out(Easing.quad),
--      useNativeDriver: true,
--    });
--    anim.start(({ finished }) => { if (finished && !tall) setWinterMounted(false); });
--    return () => anim.stop();
--  }, [tall, winterFade]);
-   // When the bar is open the "+" leaves the text line, so the text starts at the
-   // left edge of the bar (20 pt), in line with the "+" below it.
-   const plusWidth = expand.interpolate({ inputRange: [0, 1], outputRange: [46, 0], extrapolate: 'clamp' });
-@@ -1660,28 +1643,13 @@ function ZenApp({ session }: { session: Session }) {
-                     </View>
-                   ) : null}
-                   <View style={styles.barShadow}>
--                    <Animated.View
--                      onLayout={e => {
--                        const next = Math.round(e.nativeEvent.layout.width);
--                        if (next > 0 && next !== barWidth) setBarWidth(next);
--                      }}
--                      style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}
--                    >
-+                    <Animated.View style={[styles.bar, { height: barHeight, borderRadius: barRadius }]}>
-                       {/* Real glass: Liquid Glass on iOS 26+, chrome-material blur below it. */}
-                       {/* Soft interactive press stays on the glass bar; child buttons keep their own hits. */}
-                       <GlassBackdrop radius={27} light={c.bar === '#FFFFFF'} interactive />
--                      {/* The tall state only: aurora rim, ice facets, frost, snow. */}
--                      {winterMounted ? (
--                        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: winterFade, borderRadius: 28, overflow: 'hidden' }]}>
--                          <WinterSurface
--                            width={barWidth}
--                            height={grownBar}
--                            radius={28}
--                            spin={winterSpin}
--                            reduce={reduceMotion}
--                            base="transparent"
--                          />
--                        </Animated.View>
-+                      {/* The tall state only: a soft dark tint over the same dark frosted glass. */}
-+                      {tall ? (
-+                        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 27, backgroundColor: 'rgba(6,10,16,0.30)' }]} />
-                       ) : null}
-                       <View style={styles.barRow}>
-                         <Animated.View style={{ width: plusWidth, alignItems: 'flex-start', overflow: 'hidden' }} pointerEvents="box-none">
-diff --git a/src/BarButtons.tsx b/src/BarButtons.tsx
-index 76a5728..f83d7e5 100644
---- a/src/BarButtons.tsx
-+++ b/src/BarButtons.tsx
-@@ -1,5 +1,5 @@
- import React, { useEffect, useRef } from 'react';
--import { Animated, Easing, Pressable, StyleSheet } from 'react-native';
-+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
- import Svg, { Path, Rect } from 'react-native-svg';
- import { GlassFill, tapHaptic } from './NativeGlass';
- 
-@@ -90,7 +90,8 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
- export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
-   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
- }) {
--  const activeSend = hasText && !busy;
-+  // Tall bar always shows the white circle: black arrow with no text, green send with text.
-+  const activeSend = (hasText || !!tall) && !busy;
-   const off = !!tall && !hasText && !busy;
-   const voice = !busy && !hasText && !tall;
-   const active = useRef(new Animated.Value(activeSend ? 1 : 0)).current;
-@@ -139,12 +140,20 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }:
-               },
-             ]}
-           />
--          <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
--            <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
--          </Animated.View>
--          <Animated.View pointerEvents="none" style={{ opacity: active }}>
--            <SendArrow size={Math.round(size * 0.5)} color="#111114" />
--          </Animated.View>
-+          {tall ? (
-+            <View pointerEvents="none" style={{ position: 'absolute' }}>
-+              <SendArrow size={Math.round(size * 0.5)} color={hasText ? SEND_GREEN : '#111114'} />
-+            </View>
-+          ) : (
-+            <>
-+              <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
-+                <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
-+              </Animated.View>
-+              <Animated.View pointerEvents="none" style={{ opacity: active }}>
-+                <SendArrow size={Math.round(size * 0.5)} color="#111114" />
-+              </Animated.View>
-+            </>
-+          )}
-         </>
-       )}
-     </Pressable>
-diff --git a/src/ChatHeaderMenu.tsx b/src/ChatHeaderMenu.tsx
-index c300646..e4e46f7 100644
---- a/src/ChatHeaderMenu.tsx
-+++ b/src/ChatHeaderMenu.tsx
-@@ -9,7 +9,7 @@ export type ChatMenuAction = 'pin' | 'rename' | 'share' | 'search' | 'delete';
- const ITEMS: { id: ChatMenuAction; label: string; icon: string; glyph: string; destructive?: boolean }[] = [
-   { id: 'pin', label: 'Pin', icon: 'pin', glyph: '📌' },
-   { id: 'rename', label: 'Rename', icon: 'pencil', glyph: '✎' },
--  { id: 'share', label: 'Share', icon: 'square.and.arrow.up', glyph: '⇪' },
-+  { id: 'share', label: 'Share conversation', icon: 'square.and.arrow.up', glyph: '⇪' },
-   { id: 'search', label: 'Search conversation', icon: 'magnifyingglass', glyph: '⌕' },
-   { id: 'delete', label: 'Delete', icon: 'trash', glyph: '🗑', destructive: true },
- ];
+   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
+-  headerBareButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
++  headerBareButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
++  headerPill: { width: 88, height: 44, borderRadius: 22, backgroundColor: 'transparent' },
++  headerPillRow: { flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 2 },
++  headerPillButton: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
+   chatSearchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 40, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)' },
+   chatSearchInput: { flex: 1, color: '#F4F4F5', fontSize: 15, paddingVertical: 0 },
+   chatSearchCount: { color: '#8E8E93', fontSize: 12 },
