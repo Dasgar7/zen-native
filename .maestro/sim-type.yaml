@@ -1,0 +1,7 @@
+appId: ai.zen.app
+---
+- inputText: "H"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Send"
+    timeout: 8000

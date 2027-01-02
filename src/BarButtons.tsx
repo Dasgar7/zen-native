@@ -83,17 +83,19 @@ export function StopSquare({ size = 14, color = '#FFFFFF' }: { size?: number; co
 
 /**
  * The button at the right edge of the bar.
- * Empty in the closed bar: a transparent voice icon with no fill, circle, or Liquid Glass.
- * The hit target stays on this button so a voice tap does not press the message bar.
- * With text: solid white send with a dark arrow.
+ * Closed bar, empty: a transparent voice icon with no fill, circle, or Liquid Glass.
+ * Closed bar, with text: solid white send with a dark arrow.
+ * Tall bar, empty: quiet disabled circle with a dim arrow (no green, no white fill).
+ * Tall bar, with text: brand-green filled send with a white arrow.
+ * Busy: white circle with a dark stop square.
  */
 export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: {
   size?: number; hasText: boolean; busy: boolean; tall?: boolean; onPress: () => void; onStop: () => void;
 }) {
-  // Tall bar always shows the white circle: black arrow with no text, green send with text.
-  const activeSend = (hasText || !!tall) && !busy;
+  const activeSend = hasText && !busy;
   const off = !!tall && !hasText && !busy;
   const voice = !busy && !hasText && !tall;
+  const quiet = !!tall && !hasText && !busy;
   const active = useRef(new Animated.Value(activeSend ? 1 : 0)).current;
   useEffect(() => {
     Animated.timing(active, {
@@ -117,15 +119,33 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
       onStartShouldSetResponder={() => true}
       style={({ pressed }) => [{
         width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center',
-        backgroundColor: busy ? '#FFFFFF' : 'transparent',
-        opacity: pressed && !voice ? 0.88 : 1,
-        transform: [{ scale: pressed && !voice ? 0.96 : 1 }],
+        backgroundColor: busy ? '#FFFFFF' : quiet ? 'rgba(255,255,255,0.08)' : 'transparent',
+        opacity: pressed && !voice && !off ? 0.88 : 1,
+        transform: [{ scale: pressed && !voice && !off ? 0.96 : 1 }],
       }]}
     >
       {busy ? (
         <StopSquare size={Math.round(size * 0.36)} color="#111114" />
       ) : voice ? (
         <VoiceGlyph size={Math.round(size * 0.56)} color="#F4F4F5" />
+      ) : tall ? (
+        <>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderRadius: size / 2,
+                backgroundColor: SEND_GREEN,
+                opacity: active,
+                transform: [{ scale: fillScale }],
+              },
+            ]}
+          />
+          <View pointerEvents="none" style={{ position: 'absolute' }}>
+            <SendArrow size={Math.round(size * 0.5)} color={hasText ? '#FFFFFF' : 'rgba(244,244,245,0.38)'} />
+          </View>
+        </>
       ) : (
         <>
           <Animated.View
@@ -140,20 +160,12 @@ export function SendButton({ size = 40, hasText, busy, tall, onPress, onStop }: 
               },
             ]}
           />
-          {tall ? (
-            <View pointerEvents="none" style={{ position: 'absolute' }}>
-              <SendArrow size={Math.round(size * 0.5)} color={hasText ? SEND_GREEN : '#111114'} />
-            </View>
-          ) : (
-            <>
-              <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
-                <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
-              </Animated.View>
-              <Animated.View pointerEvents="none" style={{ opacity: active }}>
-                <SendArrow size={Math.round(size * 0.5)} color="#111114" />
-              </Animated.View>
-            </>
-          )}
+          <Animated.View pointerEvents="none" style={{ opacity: mutedOpacity, position: 'absolute' }}>
+            <SendArrow size={Math.round(size * 0.5)} color="rgba(244,244,245,0.45)" />
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={{ opacity: active, position: 'absolute' }}>
+            <SendArrow size={Math.round(size * 0.5)} color="#111114" />
+          </Animated.View>
         </>
       )}
     </Pressable>

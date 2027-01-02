@@ -1,0 +1,7 @@
+appId: ai.zen.app
+---
+- eraseText: 20
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Send"
+    timeout: 8000

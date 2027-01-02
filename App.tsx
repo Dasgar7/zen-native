@@ -13,7 +13,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { GlassCircleButton, SymbolLabel, GhostLabel, type ChatMode } from './NativeControls';
 import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
-import { GlassSurface } from './src/NativeGlass';
+import { GlassFill, GlassSurface } from './src/NativeGlass';
 import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
 import { PREVIEW_EMPTY, PREVIEW_MODE } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
@@ -396,7 +396,7 @@ function ZenApp({ session }: { session: Session }) {
   const settle = fade.interpolate({ inputRange: [0, 1], outputRange: [12, 0], extrapolate: 'clamp' });
   // The keyboard opening or closing also grows or shrinks the bar.
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [headerHeight, setHeaderHeight] = useState(Platform.OS === 'ios' ? 52 : 82);
+  const [headerHeight, setHeaderHeight] = useState(Platform.OS === 'ios' ? Math.round(insets.top + 56) : 82);
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
@@ -414,9 +414,9 @@ function ZenApp({ session }: { session: Session }) {
   // shrinks to 88 instead of 100.
   const grownBar = useMemo(() => {
     if (!keyboardHeight || !headerHeight) return 102;
-    const room = screenH - keyboardHeight - insets.top - headerHeight - 14;
+    const room = screenH - keyboardHeight - headerHeight - 14;
     return room >= 102 ? 102 : 90;
-  }, [keyboardHeight, headerHeight, screenH, insets.top]);
+  }, [keyboardHeight, headerHeight, screenH]);
   const barHeight = expand.interpolate({ inputRange: [0, 1], outputRange: [58, grownBar], extrapolate: 'clamp' });
   // Closed pill is a capsule; the tall bar keeps the same 27 pt rounded shape.
   const barRadius = expand.interpolate({ inputRange: [0, 1], outputRange: [27, 27], extrapolate: 'clamp' });
@@ -1501,8 +1501,11 @@ function ZenApp({ session }: { session: Session }) {
           on the view that slides. */}
       <View style={styles.mainShadow} pointerEvents="box-none">
         <Animated.View style={[styles.main, { backgroundColor: c.bg, transform: [{ translateX: drawerX }] }]}>
-          <SafeAreaView style={styles.safe}>
-            <View style={styles.header} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
+          <View style={styles.safe}>
+            {/* Edge-to-edge frosted header: the glass reaches the top edge and sits under the status bar. */}
+            <View style={[styles.headerGlassWrap, { paddingTop: Platform.OS === 'android' ? 36 : insets.top + 4 }]} onLayout={e => setHeaderHeight(Math.round(e.nativeEvent.layout.height))}>
+              <GlassFill radius={0} />
+              <View style={styles.header}>
               {/* No glass on the sidebar button: just the icon. */}
               <Pressable
                 onPress={() => { tap(); setDrawer(!openRef.current); }}
@@ -1519,7 +1522,7 @@ function ZenApp({ session }: { session: Session }) {
                   <Text style={[styles.headerPrivateSub, { color: c.sub }]} numberOfLines={1}>Not saved to history</Text>
                 </View>
               ) : (
-                <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
+                <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Dasgar'}</Text>
               )}
               {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu in one shared glass pill. */}
               <View style={styles.headerRight}>
@@ -1554,6 +1557,7 @@ function ZenApp({ session }: { session: Session }) {
                   </GlassCircleButton>
                 )}
               </View>
+              </View>
             </View>
             {tab === 'chat' && chatSearchOpen ? (
               <View style={styles.chatSearchBar}>
@@ -1580,7 +1584,7 @@ function ZenApp({ session }: { session: Session }) {
               <KeyboardAvoidingView
                 style={{ flex: 1 }}
                 behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top + headerHeight : 0}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}
               >
                 {tab === 'generate' ? (
                   <GenerateScreen
@@ -1720,7 +1724,7 @@ function ZenApp({ session }: { session: Session }) {
               ) : null}
               {tab === 'chat' && keyboardHeight === 0 && !focused ? <View style={{ height: TAB_BAR_HEIGHT + 6 }} pointerEvents="none" /> : null}
             </Animated.View>
-          </SafeAreaView>
+          </View>
           <Animated.View pointerEvents={drawerActive ? 'auto' : 'none'} style={[styles.dim, { opacity: dimOpacity }]}>
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setDrawer(false)} accessibilityLabel="Close chats" />
           </Animated.View>
@@ -1798,7 +1802,7 @@ function ZenApp({ session }: { session: Session }) {
       ) : null}
       <ChatHeaderMenu
         visible={chatMenuOpen}
-        top={insets.top + headerHeight}
+        top={headerHeight}
         pinned={!!current?.pinned}
         onClose={() => setChatMenuOpen(false)}
         onAction={runChatAction}
@@ -1825,7 +1829,8 @@ const styles = StyleSheet.create({
   dim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.45)' },
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
+  headerGlassWrap: { backgroundColor: 'transparent' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
   headerBareButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerPill: { width: 88, height: 44, borderRadius: 22, backgroundColor: 'transparent' },
