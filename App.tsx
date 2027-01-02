@@ -1511,7 +1511,7 @@ function ZenApp({ session }: { session: Session }) {
                 hitSlop={10}
                 style={({ pressed }) => [styles.headerBareButton, pressed && { opacity: 0.6 }]}
               >
-                <MenuGlyph size={23} color={c.text} />
+                <MenuGlyph size={26} color={c.text} />
               </Pressable>
               {privateChat ? (
                 <View style={styles.headerCenter}>
@@ -1521,20 +1521,36 @@ function ZenApp({ session }: { session: Session }) {
               ) : (
                 <Text style={[styles.headerTitle, { color: c.text }]} numberOfLines={1}>{current?.title || 'Zen'}</Text>
               )}
-              {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu. */}
+              {/* Empty chat: the ghost for Private Chat. With messages: new chat and the three-dots menu in one shared glass pill. */}
               <View style={styles.headerRight}>
                 {messages.length > 0 ? (
-                  <>
-                    <GlassCircleButton size={36} iconSize={17} systemImage="square.and.pencil" glyph="✎" label="New chat" nativeIcon={<SymbolLabel systemName="square.and.pencil" size={16} />} onPress={newChat}>
-                      <ComposeGlyph size={18} />
-                    </GlassCircleButton>
-                    <GlassCircleButton size={36} iconSize={17} systemImage="ellipsis" glyph="⋯" label="Chat options" nativeIcon={<SymbolLabel systemName="ellipsis" size={17} />} onPress={() => { tap(); setChatMenuOpen(true); }}>
-                      <Icon name="ellipsis" glyph="⋯" size={18} />
-                    </GlassCircleButton>
-                  </>
+                  <GlassSurface radius={22} interactive style={styles.headerPill}>
+                    <View style={styles.headerPillRow}>
+                      <Pressable
+                        onPress={newChat}
+                        testID="header-new-chat"
+                        accessibilityRole="button"
+                        accessibilityLabel="New chat"
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.headerPillButton, pressed && { opacity: 0.6 }]}
+                      >
+                        <ComposeGlyph size={21} color={c.text} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => { tap(); setChatMenuOpen(true); }}
+                        testID="header-chat-options"
+                        accessibilityRole="button"
+                        accessibilityLabel="Chat options"
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.headerPillButton, pressed && { opacity: 0.6 }]}
+                      >
+                        <Icon name="ellipsis" glyph="⋯" size={22} color={c.text} />
+                      </Pressable>
+                    </View>
+                  </GlassSurface>
                 ) : (
-                  <GlassCircleButton size={36} iconSize={17} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
-                    <GhostGlyph size={18} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
+                  <GlassCircleButton size={44} iconSize={20} systemImage="eye.slash" glyph="◉" label={privateChat ? 'Turn off Private Chat' : 'Private Chat'} nativeIcon={<GhostLabel filled={privateChat} color={privateChat ? '#C9B8FF' : '#FFFFFF'} />} onPress={togglePrivateChat}>
+                    <GhostGlyph size={21} color={privateChat ? '#C9B8FF' : '#FFFFFF'} filled={privateChat} />
                   </GlassCircleButton>
                 )}
               </View>
@@ -1810,8 +1826,11 @@ const styles = StyleSheet.create({
   page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 20, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: -3, height: 0 } },
 
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: Platform.OS === 'android' ? 36 : 4, paddingBottom: 8, gap: 10, backgroundColor: 'transparent', minHeight: 52 },
-  headerBareButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  headerBareButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerPill: { width: 88, height: 44, borderRadius: 22, backgroundColor: 'transparent' },
+  headerPillRow: { flexDirection: 'row', alignItems: 'center', height: 44, paddingHorizontal: 2 },
+  headerPillButton: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center' },
   chatSearchBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 8, paddingHorizontal: 12, height: 40, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)' },
   chatSearchInput: { flex: 1, color: '#F4F4F5', fontSize: 15, paddingVertical: 0 },
   chatSearchCount: { color: '#8E8E93', fontSize: 12 },

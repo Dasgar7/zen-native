@@ -1,0 +1,10 @@
+appId: ai.zen.app
+---
+- tapOn:
+    id: "header-new-chat"
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "Private Chat"
+    timeout: 10000
+- assertNotVisible:
+    id: "header-chat-options"
