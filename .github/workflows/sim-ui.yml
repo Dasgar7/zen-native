@@ -75,6 +75,20 @@ jobs:
           shot 07-search.png
           flow sim-new-chat.yaml
           shot 08-new-chat.png
+          flow sim-code-send.yaml
+          shot 09-code-streaming.png
+          flow sim-code-wait.yaml
+          shot 10-code-card.png
+          flow sim-code-copy.yaml
+          shot 11-code-copied.png
+          if xcrun simctl pbpaste "$UDID" > shots/11-clipboard.txt 2>/dev/null; then
+            echo "CLIPBOARD_BYTES=$(wc -c < shots/11-clipboard.txt)"
+            grep -q '</html>' shots/11-clipboard.txt && grep -q '<!DOCTYPE html>' shots/11-clipboard.txt && echo "CLIPBOARD_OK" || echo "CLIPBOARD_FAIL"
+          else
+            echo "CLIPBOARD_FAIL pbpaste"
+          fi
+          flow sim-code-edit.yaml
+          shot 12-code-edit.png
           cp shots-sim/*.png shots/ 2>/dev/null || true
           ls -la shots
       - uses: actions/upload-artifact@v4
