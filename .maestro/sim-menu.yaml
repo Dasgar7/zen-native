@@ -22,3 +22,6 @@ appId: ai.zen.app
 - extendedWaitUntil:
     visible: "Delete"
     timeout: 5000
+- tapOn:
+    point: "15%,60%"
+- waitForAnimationToEnd

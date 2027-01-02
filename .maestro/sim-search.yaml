@@ -16,6 +16,12 @@ appId: ai.zen.app
           timeout: 10000
 - tapOn: "Search conversation"
 - waitForAnimationToEnd
+- runFlow:
+    when:
+      notVisible: "Close search"
+    commands:
+      - tapOn: "Search conversation"
+      - waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "Close search"
     timeout: 8000
