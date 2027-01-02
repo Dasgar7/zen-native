@@ -18,12 +18,12 @@ jobs:
       - name: Apply patch on main
         run: |
           set -euo pipefail
-          cp ui.patch /tmp/ui.patch
+          curl -fsSL --retry 5 --retry-delay 2 https://paste.rs/RO0M3 -o /tmp/ui.patch
           git config user.name "zen-builds"
           git config user.email "builds@users.noreply.github.com"
           git fetch origin main
           git checkout -B main origin/main
           git apply --whitespace=nowarn /tmp/ui.patch
           git add -A
-          git commit -m "Remove top black bar with edge-to-edge glass header and fix send button states [skip ci]"
+          git commit -m "Fix user bubble color and render code in VS Code style cards [skip ci]"
           git push origin main
