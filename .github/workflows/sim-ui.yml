@@ -59,16 +59,22 @@ jobs:
           maestro --version
           flow sim-home.yaml
           shot 00-home-simctl.png
+          flow sim-empty.yaml
+          shot 01-compose-empty.png
+          flow sim-type.yaml
+          shot 02-typing.png
+          flow sim-clear.yaml
+          shot 03-cleared.png
           flow sim-send.yaml
-          shot 01-after-send.png
+          shot 04-after-send.png
           flow sim-stop.yaml
-          shot 02-after-stop.png
+          shot 05-after-stop.png
           flow sim-menu.yaml
-          shot 03-menu-closed.png
+          shot 06-menu-closed.png
           flow sim-search.yaml
-          shot 04-search.png
+          shot 07-search.png
           flow sim-new-chat.yaml
-          shot 05-new-chat.png
+          shot 08-new-chat.png
           cp shots-sim/*.png shots/ 2>/dev/null || true
           ls -la shots
       - uses: actions/upload-artifact@v4
