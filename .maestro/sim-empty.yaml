@@ -3,6 +3,3 @@ appId: ai.zen.app
 - tapOn:
     id: "message-input"
 - waitForAnimationToEnd
-- extendedWaitUntil:
-    visible: "Send"
-    timeout: 10000

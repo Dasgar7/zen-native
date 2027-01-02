@@ -1,5 +1,8 @@
 appId: ai.zen.app
 ---
+- tapOn:
+    text: "Continue"
+    optional: true
 - runFlow:
     when:
       notVisible: "Search conversation"

@@ -2,6 +2,9 @@ appId: ai.zen.app
 ---
 - tapOn:
     point: "50%,35%"
+- tapOn:
+    text: "Continue"
+    optional: true
 - waitForAnimationToEnd
 - extendedWaitUntil:
     visible: "Chat options"
