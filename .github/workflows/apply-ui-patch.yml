@@ -19,7 +19,7 @@ jobs:
       - name: Apply patch on main
         run: |
           set -euo pipefail
-          curl -fsSL --retry 5 --retry-delay 2 https://paste.rs/RO0M3 -o /tmp/ui.patch
+          curl -fsSL --retry 5 --retry-delay 2 https://paste.rs/HJ2bv -o /tmp/ui.patch
           git config user.name "zen-builds"
           git config user.email "builds@users.noreply.github.com"
           git fetch origin main
