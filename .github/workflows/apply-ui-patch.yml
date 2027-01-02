@@ -25,5 +25,5 @@ jobs:
           git checkout -B main origin/main
           git apply --whitespace=nowarn /tmp/ui.patch
           git add -A
-          git commit -m "Put new chat and chat options in one larger glass pill [skip ci]"
+          git commit -m "Remove top black bar with edge-to-edge glass header and fix send button states [skip ci]"
           git push origin main
