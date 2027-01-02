@@ -1,0 +1,14 @@
+appId: ai.zen.app
+---
+- extendedWaitUntil:
+    visible: "Save this as index.html and open it in a browser."
+    timeout: 45000
+- scrollUntilVisible:
+    element:
+      text: "Copy"
+    direction: UP
+    timeout: 30000
+- swipe:
+    direction: DOWN
+    duration: 500
+- waitForAnimationToEnd

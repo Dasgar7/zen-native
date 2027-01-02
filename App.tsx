@@ -15,7 +15,7 @@ import { GlassCircleButton, SymbolLabel, GhostLabel, type ChatMode } from './Nat
 import { ChatHeaderMenu, type ChatMenuAction } from './src/ChatHeaderMenu';
 import { GlassFill, GlassSurface } from './src/NativeGlass';
 import { GlassTabBar, GenerateScreen, ViewScreen, TAB_BAR_HEIGHT, type ZenTab } from './src/ZenTabs';
-import { PREVIEW_EMPTY, PREVIEW_MODE } from './src/preview';
+import { PREVIEW_EMPTY, PREVIEW_MODE, previewAnswerFor } from './src/preview';
 import { domainOf, newId, streamChat, type Attachment, type ChatMessage, type Source } from './src/chat';
 import { PlusSheet, type PlusAction } from './src/PlusSheet';
 import { pickFile, pickImage, pickVideo } from './src/attachments';
@@ -115,10 +115,14 @@ function MicGlyph({ size = 22, color = '#FFFFFF' }: { size?: number; color?: str
   );
 }
 
-/** Drop the HTML code fence from the chat text when the live card shows it. */
+/** Drop the HTML from the chat text when the live card shows it. */
 function withoutHtmlBlock(text: string, content: string) {
   const head = content.slice(0, 60);
-  return text.replace(/```(?:html|HTML)?[ \t]*\n?[\s\S]*?```/g, block => (head && block.includes(head) ? '' : block)).trim();
+  const strip = (block: string) => (head && block.includes(head) ? '' : block);
+  return text
+    .replace(/```(?:html|HTML)?[ \t]*\n?[\s\S]*?```/g, strip)
+    .replace(/(?:<!DOCTYPE[^>]*>\s*)?<html[\s\S]*?<\/html>/gi, strip)
+    .trim();
 }
 
 /** Demo answer for the screenshot build only (preview session, no server). */
@@ -899,6 +903,21 @@ function ZenApp({ session }: { session: Session }) {
     abortRef.current = controller;
     let failed = false;
     try {
+      if (PREVIEW_MODE) {
+        // Preview builds have no server: stream a local test answer.
+        const reply = previewAnswerFor(text);
+        const chunks = reply.match(/[\s\S]{1,16}/g) || [reply];
+        for (const chunk of chunks) {
+          if (controller.signal.aborted) break;
+          answer += chunk;
+          await new Promise<void>(resolve => setTimeout(resolve, 32));
+        }
+        flush();
+        setStatus('');
+        if (abortRef.current === controller) abortRef.current = null;
+        if (!controller.signal.aborted) setBusy(false);
+        return;
+      }
       if (!token) throw new Error('Please sign in again.');
       await streamChat({
         token, threadId: chatId || '', mode: mode === 'thinking' ? 'think' : mode === 'build' ? 'build' : 'instant', history, signal: controller.signal,
@@ -1854,7 +1873,7 @@ const styles = StyleSheet.create({
 
   messageList: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 },
   userRow: { alignItems: 'flex-end', marginVertical: 10 },
-  userBubble: { maxWidth: '82%', backgroundColor: '#233B5F', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
+  userBubble: { maxWidth: '82%', backgroundColor: '#2F2F2F', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
   userText: { color: '#FFFFFF', fontSize: 17, lineHeight: 24 },
   assistantBlock: { marginTop: 6, marginBottom: 14 },
   retryRow: { alignSelf: 'flex-start', marginTop: 6, marginBottom: 14, paddingVertical: 9, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(255,69,58,0.12)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,69,58,0.4)' },

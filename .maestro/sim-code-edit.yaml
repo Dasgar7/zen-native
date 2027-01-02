@@ -1,0 +1,9 @@
+appId: ai.zen.app
+---
+- tapOn:
+    text: "Edit"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "code-editor"
+- assertVisible:
+    text: "Save"

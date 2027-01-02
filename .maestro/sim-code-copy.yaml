@@ -1,0 +1,5 @@
+appId: ai.zen.app
+---
+- tapOn:
+    text: "Copy"
+- waitForAnimationToEnd

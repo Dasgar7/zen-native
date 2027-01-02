@@ -1,0 +1,10 @@
+appId: ai.zen.app
+---
+- launchApp:
+    clearState: true
+- waitForAnimationToEnd
+- tapOn:
+    id: "message-input"
+- waitForAnimationToEnd
+- inputText: "Make slither.io clone"
+- tapOn: "Send"
